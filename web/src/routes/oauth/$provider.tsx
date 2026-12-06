@@ -44,7 +44,9 @@ import {
   consumeOAuthLoginRedirect,
   resolveOAuthCallbackMode,
 } from '@/features/auth/lib/oauth-callback-mode'
+import { postOAuthIframeCallback } from '@/features/auth/lib/oauth-iframe'
 import type { LoginResponse } from '@/features/auth/types'
+import { useStatus } from '@/hooks/use-status'
 import { api } from '@/lib/api'
 import { handleServerError } from '@/lib/handle-server-error'
 import { AuthOperationError } from '@/lib/secure-verification'
@@ -66,6 +68,7 @@ interface OAuthPopupResult {
 
 function OAuthCallback() {
   const navigate = useNavigate()
+  const { status } = useStatus()
   const { handleLoginResult } = useAuthRedirect()
   const loginExchange = useRef<{
     key: string
@@ -191,6 +194,26 @@ function OAuthCallback() {
       }
     }
 
+    // An embedded login hands the result back to the page that framed this
+    // callback and stops: no exchange and no top-level navigation happen here.
+    // Only a genuine frame without a popup opener qualifies, and only the
+    // providers that can be embedded post a result.
+    if (
+      postOAuthIframeCallback(
+        {
+          provider,
+          code,
+          state,
+          error: search.error,
+          errorDescription: search.error_description,
+        },
+        window,
+        status
+      )
+    ) {
+      return
+    }
+
     const safeNavigate = (target: unknown, fallback = '/dashboard') => {
       const href =
         sanitizeAuthRedirect(target, window.location.origin) ?? fallback
@@ -269,6 +292,7 @@ function OAuthCallback() {
     search.flow_token,
     search.redirect,
     search.telegram_bind,
+    status,
   ])
 
   return <OAuthCallbackScreen provider={provider} mode={mode} />

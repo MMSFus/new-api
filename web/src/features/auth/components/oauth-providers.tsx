@@ -26,11 +26,18 @@ import {
   IconTelegram,
   IconWeChat,
 } from '@/assets/brand-icons'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
+import { useEmbeddedOAuthCompletion } from '../hooks/use-embedded-oauth-completion'
 import { useOAuthLogin } from '../hooks/use-oauth-login'
+import {
+  getEmbeddedAuthorizationProvider,
+  isEmbeddedAuthorizationConfigured,
+} from '../lib/oauth-iframe'
 import type { SystemStatus } from '../types'
+import { EmbeddedAuthorization } from './embedded-authorization'
 
 type OAuthProvidersProps = {
   status: SystemStatus | null
@@ -39,7 +46,8 @@ type OAuthProvidersProps = {
   onWeChatLogin?: () => void
   isWeChatLoading?: boolean
   redirectTo?: string
-  excludedProviders?: string[]
+  /** The legal terms are still outstanding, so no authorization may start. */
+  consentPending?: boolean
 }
 
 type ProviderButton = {
@@ -57,8 +65,9 @@ export function OAuthProviders({
   onWeChatLogin,
   isWeChatLoading = false,
   redirectTo,
-  excludedProviders = [],
+  consentPending = false,
 }: OAuthProvidersProps) {
+  const completeEmbeddedLogin = useEmbeddedOAuthCompletion()
   const { t } = useTranslation()
   const {
     isLoading,
@@ -73,9 +82,10 @@ export function OAuthProviders({
   } = useOAuthLogin(status, redirectTo)
 
   const providerButtons: ProviderButton[] = []
-  const isExcluded = (provider: string) => excludedProviders.includes(provider)
+  const embeddedProvider = getEmbeddedAuthorizationProvider(status)
+  const embedProvider = embeddedProvider !== null
 
-  if (status?.wechat_login && onWeChatLogin && !isExcluded('wechat')) {
+  if (status?.wechat_login && onWeChatLogin) {
     providerButtons.push({
       key: 'wechat',
       label: t('Continue with WeChat'),
@@ -85,7 +95,7 @@ export function OAuthProviders({
     })
   }
 
-  if (status?.github_oauth && !isExcluded('github')) {
+  if (status?.github_oauth) {
     providerButtons.push({
       key: 'github',
       label: githubButtonText || t('Continue with GitHub'),
@@ -95,7 +105,7 @@ export function OAuthProviders({
     })
   }
 
-  if (status?.discord_oauth && !isExcluded('discord')) {
+  if (status?.discord_oauth) {
     providerButtons.push({
       key: 'discord',
       label: t('Continue with Discord'),
@@ -104,7 +114,7 @@ export function OAuthProviders({
     })
   }
 
-  if (status?.oidc_enabled && !isExcluded('oidc')) {
+  if (status?.oidc_enabled && !embedProvider) {
     const oidcDisplayName = status.oidc_display_name?.trim() || 'OIDC'
     providerButtons.push({
       key: 'oidc',
@@ -115,7 +125,7 @@ export function OAuthProviders({
     })
   }
 
-  if (status?.linuxdo_oauth && !isExcluded('linuxdo')) {
+  if (status?.linuxdo_oauth) {
     providerButtons.push({
       key: 'linuxdo',
       label: t('Continue with LinuxDO'),
@@ -124,7 +134,7 @@ export function OAuthProviders({
     })
   }
 
-  if (status?.telegram_oauth && !isExcluded('telegram')) {
+  if (status?.telegram_oauth) {
     providerButtons.push({
       key: 'telegram',
       label: t('Continue with Telegram'),
@@ -137,7 +147,7 @@ export function OAuthProviders({
   const customProviders = status?.custom_oauth_providers
   if (customProviders && customProviders.length > 0) {
     for (const provider of customProviders) {
-      if (isExcluded(provider.slug)) continue
+      if (embedProvider) continue
       providerButtons.push({
         key: `custom-${provider.slug}`,
         label: t('Continue with {{name}}', { name: provider.name }),
@@ -146,38 +156,78 @@ export function OAuthProviders({
     }
   }
 
-  if (providerButtons.length === 0) return null
+  // Top-level redirect for the embedded provider: the fallback that always works.
+  const openEmbeddedInWindow = () => {
+    if (embeddedProvider?.slug === 'oidc') return handleOIDCLogin()
+    const custom = status?.custom_oauth_providers?.find(
+      (provider) => provider.slug === embeddedProvider?.slug
+    )
+    if (custom) return handleCustomOAuthLogin(custom)
+    return undefined
+  }
+
+  let embedded: ReactNode = null
+  if (embeddedProvider) {
+    const configured = isEmbeddedAuthorizationConfigured(embeddedProvider)
+    embedded = configured ? (
+      <EmbeddedAuthorization
+        provider={embeddedProvider}
+        consentGranted={!consentPending}
+        disabled={disabled}
+        redirectTo={redirectTo}
+        onComplete={completeEmbeddedLogin}
+        onContinueInWindow={openEmbeddedInWindow}
+      />
+    ) : (
+      <Alert variant='destructive'>
+        <AlertTitle>{t('OAuth failed')}</AlertTitle>
+        <AlertDescription>
+          {t(
+            '{{provider}} is not fully configured. Please contact the administrator.',
+            { provider: embeddedProvider.label }
+          )}
+        </AlertDescription>
+      </Alert>
+    )
+  }
+
+  if (providerButtons.length === 0 && !embedded) return null
 
   return (
     <div className={cn('space-y-3', className)}>
-      <div className='relative'>
-        <div className='absolute inset-0 flex items-center'>
-          <span className='w-full border-t' />
-        </div>
-        <div className='relative flex justify-center text-xs uppercase'>
-          <span className='bg-background text-muted-foreground px-2'>
-            {t('Or continue with')}
-          </span>
-        </div>
-      </div>
+      {embedded}
+      {providerButtons.length > 0 && (
+        <>
+          <div className='relative'>
+            <div className='absolute inset-0 flex items-center'>
+              <span className='w-full border-t' />
+            </div>
+            <div className='relative flex justify-center text-xs uppercase'>
+              <span className='bg-background text-muted-foreground px-2'>
+                {t('Or continue with')}
+              </span>
+            </div>
+          </div>
 
-      <div className='flex flex-col gap-2'>
-        {providerButtons.map(
-          ({ key, label, onClick, icon, disabled: extraDisabled }) => (
-            <Button
-              key={key}
-              variant='outline'
-              type='button'
-              disabled={disabled || isLoading || extraDisabled}
-              onClick={onClick}
-              className='h-11 w-full justify-center gap-2 rounded-lg'
-            >
-              {icon}
-              {label}
-            </Button>
-          )
-        )}
-      </div>
+          <div className='flex flex-col gap-2'>
+            {providerButtons.map(
+              ({ key, label, onClick, icon, disabled: extraDisabled }) => (
+                <Button
+                  key={key}
+                  variant='outline'
+                  type='button'
+                  disabled={disabled || isLoading || extraDisabled}
+                  onClick={onClick}
+                  className='h-11 w-full justify-center gap-2 rounded-lg'
+                >
+                  {icon}
+                  {label}
+                </Button>
+              )
+            )}
+          </div>
+        </>
+      )}
     </div>
   )
 }

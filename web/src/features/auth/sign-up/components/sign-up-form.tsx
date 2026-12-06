@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { ChevronDown, Loader2 } from 'lucide-react'
+import { Loader2 } from 'lucide-react'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -34,11 +34,6 @@ import { Turnstile } from '@/components/turnstile'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from '@/components/ui/collapsible'
-import {
   Form,
   FormControl,
   FormField,
@@ -51,12 +46,10 @@ import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { register, wechatLoginByCode } from '@/features/auth/api'
 import { LegalConsent } from '@/features/auth/components/legal-consent'
-import { MomentsAuthEntry } from '@/features/auth/components/moments-auth-entry'
 import { OAuthProviders } from '@/features/auth/components/oauth-providers'
 import { registerFormSchema } from '@/features/auth/constants'
 import { useAuthRedirect } from '@/features/auth/hooks/use-auth-redirect'
 import { useEmailVerification } from '@/features/auth/hooks/use-email-verification'
-import { useOAuthLogin } from '@/features/auth/hooks/use-oauth-login'
 import { useTurnstile } from '@/features/auth/hooks/use-turnstile'
 import {
   getAffiliateCode,
@@ -91,7 +84,6 @@ export function SignUpForm({
     validateTurnstile,
   } = useTurnstile()
   const { redirectToLogin, handleLoginResult } = useAuthRedirect()
-  const { isLoading: isOIDCLoading, handleOIDCLogin } = useOAuthLogin(status)
   const {
     isSending: isSendingCode,
     secondsLeft,
@@ -143,13 +135,6 @@ export function SignUpForm({
   )
   const hasExternalRegistration =
     hasOIDCRegistration || hasOtherOAuthRegistration
-  // With Moments Auth available, the other ways to register fold away so the
-  // recommended entry stands alone; consent then sits above it.
-  const collapseOtherMethods =
-    hasOIDCRegistration &&
-    (passwordRegisterEnabled || hasOtherOAuthRegistration)
-  const showConsentBeforeEntry =
-    !passwordRegisterEnabled || collapseOtherMethods
   const turnstileReady = !isTurnstileEnabled || Boolean(turnstileToken)
 
   const wechatQrCodeUrl = useMemo(() => {
@@ -326,171 +311,6 @@ export function SignUpForm({
     )
   }
 
-  const otherRegistrationMethods = (
-    <>
-      {passwordRegisterEnabled && (
-        <>
-          {/* Username Field */}
-          <FormField
-            control={form.control}
-            name='username'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Username')}</FormLabel>
-                <FormControl>
-                  <Input placeholder={t('Enter your username')} {...field} />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-
-          {/* Password Field */}
-          <FormField
-            control={form.control}
-            name='password'
-            render={({ field }) => (
-              <FormItem>
-                <FormLabel>{t('Password')}</FormLabel>
-                <FormControl describedBy='sign-up-password-strength'>
-                  <PasswordInput
-                    placeholder={t('Enter password (8–128 characters)')}
-                    autoComplete='new-password'
-                    {...field}
-                  />
-                </FormControl>
-                <PasswordStrength
-                  id='sign-up-password-strength'
-                  value={passwordValue}
-                />
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-
-          {/* Confirm Password Field */}
-          <FormField
-            control={form.control}
-            name='confirmPassword'
-            render={({ field, fieldState }) => (
-              <FormItem>
-                <FormLabel>{t('Confirm password')}</FormLabel>
-                <FormControl describedBy='sign-up-password-confirmation-status'>
-                  <PasswordInput
-                    placeholder={t('Confirm password')}
-                    autoComplete='new-password'
-                    {...field}
-                  />
-                </FormControl>
-                <PasswordConfirmationStatus
-                  id='sign-up-password-confirmation-status'
-                  password={passwordValue}
-                  confirmation={confirmationValue}
-                  hasFieldError={!!fieldState.error}
-                />
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-
-          {/* Email Verification Section */}
-          {emailVerificationRequired && (
-            <>
-              <FormField
-                control={form.control}
-                name='email'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>
-                      {t('Email (required for verification)')}
-                    </FormLabel>
-                    <FormControl>
-                      <Input
-                        placeholder={t('name@example.com')}
-                        type='email'
-                        {...field}
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <div className='flex items-end gap-2'>
-                <div className='flex-1'>
-                  <Input
-                    placeholder={t('Verification code')}
-                    value={verificationCode}
-                    onChange={(event) =>
-                      setVerificationCode(event.target.value)
-                    }
-                  />
-                </div>
-                <Button
-                  variant='outline'
-                  type='button'
-                  disabled={
-                    isLoading ||
-                    isSendingCode ||
-                    isActive ||
-                    !emailValue ||
-                    !turnstileReady
-                  }
-                  onClick={handleSendVerificationCode}
-                >
-                  {verificationCodeAction}
-                </Button>
-              </div>
-            </>
-          )}
-
-          {isTurnstileEnabled && (
-            <div className='mt-2'>
-              <Turnstile
-                key={turnstileWidgetKey}
-                siteKey={turnstileSiteKey}
-                onVerify={setTurnstileToken}
-              />
-            </div>
-          )}
-
-          {!showConsentBeforeEntry && (
-            <LegalConsent
-              status={status}
-              checked={agreedToLegal}
-              onCheckedChange={setAgreedToLegal}
-              className='mt-1'
-            />
-          )}
-
-          <Button
-            type='submit'
-            className='mt-2 w-full justify-center gap-2'
-            disabled={
-              isLoading ||
-              (requiresLegalConsent && !agreedToLegal) ||
-              !turnstileReady
-            }
-          >
-            {isLoading ? <Loader2 className='h-4 w-4 animate-spin' /> : null}
-            {t('Create account')}
-          </Button>
-        </>
-      )}
-
-      {hasOtherOAuthRegistration && (
-        <OAuthProviders
-          status={status}
-          excludedProviders={['oidc']}
-          disabled={isLoading || (requiresLegalConsent && !agreedToLegal)}
-          onWeChatLogin={hasWeChatLogin ? handleOpenWeChatDialog : undefined}
-          isWeChatLoading={isWeChatSubmitting}
-          className='pt-2'
-        />
-      )}
-    </>
-  )
-
   return (
     <Form {...form}>
       <form
@@ -498,57 +318,163 @@ export function SignUpForm({
         className={cn('grid gap-4', className)}
         {...props}
       >
-        {!passwordRegisterEnabled && hasOIDCRegistration && (
-          <p className='text-muted-foreground text-sm'>
-            {t(
-              'This site uses {{name}} for registration. Continue to create or access your New API account.',
-              { name: status.oidc_display_name?.trim() || 'OIDC' }
-            )}
-          </p>
-        )}
+        {passwordRegisterEnabled && (
+          <>
+            {/* Username Field */}
+            <FormField
+              control={form.control}
+              name='username'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Username')}</FormLabel>
+                  <FormControl>
+                    <Input placeholder={t('Enter your username')} {...field} />
+                  </FormControl>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
 
-        {showConsentBeforeEntry && (
-          <LegalConsent
-            status={status}
-            checked={agreedToLegal}
-            onCheckedChange={setAgreedToLegal}
-            className='mt-1'
-          />
-        )}
+            {/* Password Field */}
+            <FormField
+              control={form.control}
+              name='password'
+              render={({ field }) => (
+                <FormItem>
+                  <FormLabel>{t('Password')}</FormLabel>
+                  <FormControl describedBy='sign-up-password-strength'>
+                    <PasswordInput
+                      placeholder={t('Enter password (8–128 characters)')}
+                      autoComplete='new-password'
+                      {...field}
+                    />
+                  </FormControl>
+                  <PasswordStrength
+                    id='sign-up-password-strength'
+                    value={passwordValue}
+                  />
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
 
-        {hasOIDCRegistration && (
-          <MomentsAuthEntry
-            variant='sign-up'
-            displayName={status.oidc_display_name}
-            onContinue={handleOIDCLogin}
-            loading={isOIDCLoading}
-            disabled={isLoading || (requiresLegalConsent && !agreedToLegal)}
-          />
-        )}
+            {/* Confirm Password Field */}
+            <FormField
+              control={form.control}
+              name='confirmPassword'
+              render={({ field, fieldState }) => (
+                <FormItem>
+                  <FormLabel>{t('Confirm password')}</FormLabel>
+                  <FormControl describedBy='sign-up-password-confirmation-status'>
+                    <PasswordInput
+                      placeholder={t('Confirm password')}
+                      autoComplete='new-password'
+                      {...field}
+                    />
+                  </FormControl>
+                  <PasswordConfirmationStatus
+                    id='sign-up-password-confirmation-status'
+                    password={passwordValue}
+                    confirmation={confirmationValue}
+                    hasFieldError={!!fieldState.error}
+                  />
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
 
-        {collapseOtherMethods ? (
-          <Collapsible className='grid gap-4'>
-            <CollapsibleTrigger
-              render={
-                <Button
-                  type='button'
-                  variant='ghost'
-                  className='text-muted-foreground group justify-center gap-1.5'
+            {/* Email Verification Section */}
+            {emailVerificationRequired && (
+              <>
+                <FormField
+                  control={form.control}
+                  name='email'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>
+                        {t('Email (required for verification)')}
+                      </FormLabel>
+                      <FormControl>
+                        <Input
+                          placeholder={t('name@example.com')}
+                          type='email'
+                          {...field}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
                 />
+
+                <div className='flex items-end gap-2'>
+                  <div className='flex-1'>
+                    <Input
+                      placeholder={t('Verification code')}
+                      value={verificationCode}
+                      onChange={(event) =>
+                        setVerificationCode(event.target.value)
+                      }
+                    />
+                  </div>
+                  <Button
+                    variant='outline'
+                    type='button'
+                    disabled={
+                      isLoading ||
+                      isSendingCode ||
+                      isActive ||
+                      !emailValue ||
+                      !turnstileReady
+                    }
+                    onClick={handleSendVerificationCode}
+                  >
+                    {verificationCodeAction}
+                  </Button>
+                </div>
+              </>
+            )}
+
+            {isTurnstileEnabled && (
+              <div className='mt-2'>
+                <Turnstile
+                  key={turnstileWidgetKey}
+                  siteKey={turnstileSiteKey}
+                  onVerify={setTurnstileToken}
+                />
+              </div>
+            )}
+
+            <Button
+              type='submit'
+              className='mt-2 w-full justify-center gap-2'
+              disabled={
+                isLoading ||
+                (requiresLegalConsent && !agreedToLegal) ||
+                !turnstileReady
               }
             >
-              {t('Other sign-up methods')}
-              <ChevronDown
-                className='size-4 transition-transform group-data-[panel-open]:rotate-180'
-                aria-hidden='true'
-              />
-            </CollapsibleTrigger>
-            <CollapsibleContent className='grid gap-4'>
-              {otherRegistrationMethods}
-            </CollapsibleContent>
-          </Collapsible>
-        ) : (
-          otherRegistrationMethods
+              {isLoading ? <Loader2 className='h-4 w-4 animate-spin' /> : null}
+              {t('Create account')}
+            </Button>
+          </>
+        )}
+
+        <LegalConsent
+          status={status}
+          checked={agreedToLegal}
+          onCheckedChange={setAgreedToLegal}
+          className='mt-1'
+        />
+
+        {hasExternalRegistration && (
+          <OAuthProviders
+            status={status}
+            disabled={isLoading || (requiresLegalConsent && !agreedToLegal)}
+            consentPending={requiresLegalConsent && !agreedToLegal}
+            onWeChatLogin={hasWeChatLogin ? handleOpenWeChatDialog : undefined}
+            isWeChatLoading={isWeChatSubmitting}
+            className='pt-2'
+          />
         )}
       </form>
 
