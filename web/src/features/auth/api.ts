@@ -223,6 +223,20 @@ export async function createOAuthFlow(
     .state
 }
 
+// Exchange a login callback the page received without a full navigation,
+// such as the one posted back by an embedded authorization frame.
+export async function exchangeOAuthCallback(
+  provider: string,
+  params: { code: string; state: string }
+): Promise<LoginResponse> {
+  const res = await api.get<LoginResponse>(`/api/oauth/${provider}`, {
+    params,
+    skipBusinessError: true,
+    skipAuthRefresh: true,
+  })
+  return res.data
+}
+
 // WeChat login by authorization code
 export async function wechatLoginByCode(code: string): Promise<ApiResponse> {
   const res = await api.get('/api/oauth/wechat', { params: { code } })

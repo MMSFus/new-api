@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import i18next from 'i18next'
 import { useState, useRef, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -29,11 +30,69 @@ import { createOAuthAuthorization, createOAuthFlow, logout } from '../api'
 import {
   buildGitHubOAuthUrl,
   buildDiscordOAuthUrl,
-  buildOIDCOAuthUrl,
   buildLinuxDOOAuthUrl,
 } from '../lib/oauth'
 import { rememberOAuthLoginRedirect } from '../lib/oauth-callback-mode'
+import type { EmbeddedOAuthProvider } from '../lib/oauth-iframe'
 import type { SystemStatus, CustomOAuthProviderInfo } from '../types'
+
+/**
+ * Sign out any stale session before a new authorization starts.
+ *
+ * Shared by the top-level redirect handlers and the embedded iframe so a
+ * login started in either place cannot inherit an old session.
+ */
+async function resetOAuthSession(): Promise<void> {
+  const response = await logout()
+  if (!response.success) {
+    throw createServerError(response, i18next.t('Failed to sign out session'))
+  }
+  clearAuthentication()
+}
+
+/** The built-in OIDC provider as an OIDC-style authorization target. */
+export function getBuiltInOIDCProvider(
+  status: SystemStatus | null | undefined
+): EmbeddedOAuthProvider | null {
+  if (!status?.oidc_enabled) return null
+  if (!status.oidc_authorization_endpoint || !status.oidc_client_id) return null
+  return {
+    slug: 'oidc',
+    label: status.oidc_display_name?.trim() || 'OIDC',
+    authorizationEndpoint: status.oidc_authorization_endpoint,
+    clientId: status.oidc_client_id,
+  }
+}
+
+/**
+ * Start a login authorization with an OIDC-style provider and return its
+ * authorization URL and AuthFlow state, without navigating anywhere.
+ *
+ * Shared by the top-level redirect handlers and the embedded iframe so both
+ * run the same session reset, AuthFlow state and redirect memory. Only the
+ * embedded form asks the provider for its framed sign-in page (`embed=1`).
+ */
+export async function prepareProviderAuthorization(
+  provider: EmbeddedOAuthProvider,
+  redirectTo?: string,
+  options: { embedded?: boolean } = {}
+): Promise<{ state: string; url: string }> {
+  await resetOAuthSession()
+  const state = await createOAuthFlow(provider.slug, 'login')
+  rememberOAuthLoginRedirect(state, redirectTo)
+
+  const url = new URL(provider.authorizationEndpoint)
+  url.searchParams.set('client_id', provider.clientId)
+  url.searchParams.set(
+    'redirect_uri',
+    `${window.location.origin}/oauth/${provider.slug}`
+  )
+  url.searchParams.set('response_type', 'code')
+  url.searchParams.set('scope', provider.scopes ?? 'openid profile email')
+  url.searchParams.set('state', state)
+  if (options.embedded) url.searchParams.set('embed', '1')
+  return { state, url: url.toString() }
+}
 
 /**
  * Hook for managing OAuth login
@@ -58,14 +117,6 @@ export function useOAuthLogin(
     }
   }, [t])
 
-  const resetSession = async () => {
-    const response = await logout()
-    if (!response.success) {
-      throw createServerError(response, t('Failed to sign out session'))
-    }
-    clearAuthentication()
-  }
-
   const handleGitHubLogin = async () => {
     if (!status?.github_client_id) return
     if (githubButtonDisabled) return
@@ -87,7 +138,7 @@ export function useOAuthLogin(
     }, 20000)
 
     try {
-      await resetSession()
+      await resetOAuthSession()
       const state = await createOAuthFlow('github', 'login')
       rememberOAuthLoginRedirect(state, redirectTo)
 
@@ -111,7 +162,7 @@ export function useOAuthLogin(
 
     setIsLoading(true)
     try {
-      await resetSession()
+      await resetOAuthSession()
       const state = await createOAuthFlow('discord', 'login')
       rememberOAuthLoginRedirect(state, redirectTo)
 
@@ -127,19 +178,12 @@ export function useOAuthLogin(
   }
 
   const handleOIDCLogin = async () => {
-    if (!status?.oidc_authorization_endpoint || !status?.oidc_client_id) return
+    const provider = getBuiltInOIDCProvider(status)
+    if (!provider) return
 
     setIsLoading(true)
     try {
-      await resetSession()
-      const state = await createOAuthFlow('oidc', 'login')
-      rememberOAuthLoginRedirect(state, redirectTo)
-
-      const url = buildOIDCOAuthUrl(
-        status.oidc_authorization_endpoint,
-        status.oidc_client_id,
-        state
-      )
+      const { url } = await prepareProviderAuthorization(provider, redirectTo)
       window.open(url, '_self')
     } catch (error) {
       handleServerError(
@@ -149,13 +193,12 @@ export function useOAuthLogin(
       setIsLoading(false)
     }
   }
-
   const handleLinuxDOLogin = async () => {
     if (!status?.linuxdo_client_id) return
 
     setIsLoading(true)
     try {
-      await resetSession()
+      await resetOAuthSession()
       const state = await createOAuthFlow('linuxdo', 'login')
       rememberOAuthLoginRedirect(state, redirectTo)
 
@@ -185,7 +228,7 @@ export function useOAuthLogin(
       if (!authorization.authorizationUrl) {
         throw new AuthOperationError('Failed to initialize OAuth')
       }
-      await resetSession()
+      await resetOAuthSession()
       rememberOAuthLoginRedirect(authorization.state, redirectTo)
       window.open(authorization.authorizationUrl, '_self')
     } catch (error) {
@@ -200,21 +243,17 @@ export function useOAuthLogin(
 
     setIsLoading(true)
     try {
-      await resetSession()
-      const state = await createOAuthFlow(provider.slug, 'login')
-      rememberOAuthLoginRedirect(state, redirectTo)
-
-      const redirectUri = `${window.location.origin}/oauth/${provider.slug}`
-      const url = new URL(provider.authorization_endpoint)
-      url.searchParams.set('client_id', provider.client_id)
-      url.searchParams.set('redirect_uri', redirectUri)
-      url.searchParams.set('response_type', 'code')
-      url.searchParams.set('state', state)
-      if (provider.scopes) {
-        url.searchParams.set('scope', provider.scopes)
-      }
-
-      window.open(url.toString(), '_self')
+      const { url } = await prepareProviderAuthorization(
+        {
+          slug: provider.slug,
+          label: provider.name,
+          authorizationEndpoint: provider.authorization_endpoint,
+          clientId: provider.client_id,
+          scopes: provider.scopes,
+        },
+        redirectTo
+      )
+      window.open(url, '_self')
     } catch (error) {
       handleServerError(
         AuthOperationError.from(
