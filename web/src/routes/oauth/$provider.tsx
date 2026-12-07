@@ -44,7 +44,10 @@ import {
   consumeOAuthLoginRedirect,
   resolveOAuthCallbackMode,
 } from '@/features/auth/lib/oauth-callback-mode'
-import { postOAuthIframeCallback } from '@/features/auth/lib/oauth-iframe'
+import {
+  isOAuthCallbackHeld,
+  postOAuthIframeCallback,
+} from '@/features/auth/lib/oauth-iframe'
 import type { LoginResponse } from '@/features/auth/types'
 import { useStatus } from '@/hooks/use-status'
 import { api } from '@/lib/api'
@@ -193,6 +196,10 @@ function OAuthCallback() {
         if (delayedClose !== undefined) window.clearTimeout(delayedClose)
       }
     }
+
+    // A framed callback must not be mistaken for an ordinary login before it
+    // is known whether its provider can be embedded.
+    if (isOAuthCallbackHeld(status, window)) return
 
     // An embedded login hands the result back to the page that framed this
     // callback and stops: no exchange and no top-level navigation happen here.

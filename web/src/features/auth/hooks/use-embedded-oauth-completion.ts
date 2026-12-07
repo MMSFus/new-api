@@ -21,7 +21,11 @@ import { toast } from 'sonner'
 
 import { handleServerError } from '@/lib/handle-server-error'
 import { AuthOperationError } from '@/lib/secure-verification'
-import { getServerErrorMessageKey } from '@/lib/server-error-message'
+import {
+  createServerError,
+  getServerErrorMessage,
+  getServerErrorMessageKey,
+} from '@/lib/server-error-message'
 
 import { exchangeOAuthCallback } from '../api'
 import type { OAuthIframeCallback } from '../lib/oauth-iframe'
@@ -31,7 +35,16 @@ import { useAuthRedirect } from './use-auth-redirect'
  * Finish a login whose callback was posted back by an embedded authorization
  * frame. The caller has already verified the message; this only reports the
  * provider's answer and performs the same exchange as the top-level callback.
+ *
+ * Every failure is reported here and the promise resolves instead of
+ * rejecting. The caller shows the returned failure message in place of the
+ * frame; it is already reported as a toast here, so the caller must not report
+ * it a second time.
  */
+export type EmbeddedOAuthOutcome =
+  | { completed: true }
+  | { completed: false; message: string }
+
 export function useEmbeddedOAuthCompletion() {
   const { t } = useTranslation()
   const { handleLoginResult } = useAuthRedirect()
@@ -39,36 +52,36 @@ export function useEmbeddedOAuthCompletion() {
   return async (
     callback: OAuthIframeCallback,
     redirectTo?: string
-  ): Promise<void> => {
-    if (callback.error) {
-      handleServerError(
-        new AuthOperationError(callback.errorDescription || callback.error),
-        t('OAuth failed')
-      )
-      return
-    }
-    if (!callback.code) {
-      toast.error(t('Missing code'))
-      return
-    }
+  ): Promise<EmbeddedOAuthOutcome> => {
     try {
+      if (callback.error) {
+        throw new AuthOperationError(
+          callback.errorDescription || callback.error
+        )
+      }
+      if (!callback.code) {
+        throw new AuthOperationError(t('Missing code'))
+      }
       const response = await exchangeOAuthCallback(callback.provider, {
         code: callback.code,
         state: callback.state,
       })
-      if (response.success) {
-        if (await handleLoginResult(response.data, redirectTo)) {
-          toast.success(t('Signed in successfully!'))
-        }
-        return
+      if (!response.success) {
+        const messageKey = getServerErrorMessageKey(response)
+        throw createServerError(
+          response,
+          messageKey ? t(messageKey) : response.message || t('OAuth failed')
+        )
       }
-      const messageKey = getServerErrorMessageKey(response)
-      handleServerError(
-        response,
-        messageKey ? t(messageKey) : response.message || t('OAuth failed')
-      )
+      if (await handleLoginResult(response.data, redirectTo)) {
+        toast.success(t('Signed in successfully!'))
+      }
+      return { completed: true }
     } catch (error: unknown) {
-      handleServerError(AuthOperationError.from(error, t('OAuth failed')))
+      // Includes a rejected `handleLoginResult`: the sign-in did not complete.
+      const failure = AuthOperationError.from(error, t('OAuth failed'))
+      handleServerError(failure)
+      return { completed: false, message: getServerErrorMessage(failure) }
     }
   }
 }

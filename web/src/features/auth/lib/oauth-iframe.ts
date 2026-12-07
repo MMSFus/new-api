@@ -72,6 +72,23 @@ export function postOAuthIframeCallback(
   return true
 }
 
+/**
+ * Decide whether a callback page may act before the provider configuration is
+ * known.
+ *
+ * A framed callback without a popup opener can only be an embedded login or an
+ * unknown provider, and the two are told apart by `status`. Until it arrives
+ * the callback is held, because treating it as an ordinary login would exchange
+ * the code here and again in the embedding page. A top-level callback and a
+ * bind/verify popup are unaffected: they never hand a result to a parent.
+ */
+export function isOAuthCallbackHeld(
+  status: SystemStatus | null,
+  target: Pick<Window, 'parent' | 'opener'>
+): boolean {
+  return status === null && target.parent !== target && !target.opener
+}
+
 /** Shape of the `message` events the parent inspects. */
 export interface OAuthIframeMessageEvent {
   origin: string

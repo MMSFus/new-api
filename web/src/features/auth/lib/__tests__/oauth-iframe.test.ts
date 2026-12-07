@@ -22,6 +22,7 @@ import { OAUTH_IFRAME_CALLBACK_MESSAGE } from '../../constants'
 import type { SystemStatus } from '../../types'
 import {
   getEmbeddedAuthorizationProvider,
+  isOAuthCallbackHeld,
   isOAuthIframeCapableProvider,
   postOAuthIframeCallback,
   readOAuthIframeCallback,
@@ -233,6 +234,39 @@ describe('readOAuthIframeCallback', () => {
     ).toBeNull()
   })
 
+  test('rejects a non-object payload and a wrong expected state', () => {
+    for (const data of [null, 'oauth:iframe:callback', 42, []]) {
+      const { event, source } = messageEvent(data)
+      expect(
+        readOAuthIframeCallback(event, { ...expected, source }, origin)
+      ).toBeNull()
+    }
+    const wrongState = messageEvent({
+      type: OAUTH_IFRAME_CALLBACK_MESSAGE,
+      ...handoff,
+    })
+    expect(
+      readOAuthIframeCallback(
+        wrongState.event,
+        { ...expected, state: '', source: wrongState.source },
+        origin
+      )
+    ).toBeNull()
+  })
+
+  test('accepts an error payload without a code', () => {
+    const { event, source } = messageEvent({
+      type: OAUTH_IFRAME_CALLBACK_MESSAGE,
+      provider: 'oidc',
+      state: 'the-state',
+      error: 'access_denied',
+      errorDescription: 'Denied',
+    })
+    expect(
+      readOAuthIframeCallback(event, { ...expected, source }, origin)
+    ).toMatchObject({ code: undefined, error: 'access_denied' })
+  })
+
   test('drops non-string fields instead of trusting them', () => {
     const { event, source } = messageEvent({
       type: OAUTH_IFRAME_CALLBACK_MESSAGE,
@@ -250,6 +284,22 @@ describe('readOAuthIframeCallback', () => {
       error: 'access_denied',
       errorDescription: undefined,
     })
+  })
+})
+
+describe('isOAuthCallbackHeld', () => {
+  test('a framed callback is held only until the configuration is known', () => {
+    const { target } = callbackTarget()
+    expect(isOAuthCallbackHeld(null, target)).toBe(true)
+    expect(isOAuthCallbackHeld({ oidc_enabled: false }, target)).toBe(false)
+  })
+
+  test('a top-level callback and a bind/verify popup are never held', () => {
+    const top = callbackTarget()
+    Object.assign(top.target, { parent: top.target })
+    expect(isOAuthCallbackHeld(null, top.target)).toBe(false)
+    const popup = callbackTarget({ opener: {} as Window })
+    expect(isOAuthCallbackHeld(null, popup.target)).toBe(false)
   })
 })
 
@@ -271,6 +321,21 @@ describe('resolveOAuthIframeUrl', () => {
     ).toBeNull()
     expect(resolveOAuthIframeUrl('javascript:alert(1)', endpoint)).toBeNull()
     expect(resolveOAuthIframeUrl('/relative', endpoint)).toBeNull()
+  })
+
+  test('rejects credentials and a fragment on the endpoint origin itself', () => {
+    expect(
+      resolveOAuthIframeUrl('https://user:pass@sso.example/authorize', endpoint)
+    ).toBeNull()
+    expect(
+      resolveOAuthIframeUrl('https://sso.example/authorize#provider', endpoint)
+    ).toBeNull()
+  })
+
+  test('accepts a fragmentless URL whose path differs from the endpoint', () => {
+    expect(
+      resolveOAuthIframeUrl('https://sso.example/login?embed=1', endpoint)
+    ).toBe('https://sso.example/login?embed=1')
   })
 
   test('rejects a URL that smuggles credentials or a fragment', () => {

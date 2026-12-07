@@ -26,6 +26,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { AuthOperationError } from '@/lib/secure-verification'
 import { getServerErrorMessage } from '@/lib/server-error-message'
 
+import type { EmbeddedOAuthOutcome } from '../hooks/use-embedded-oauth-completion'
 import { prepareProviderAuthorization } from '../hooks/use-oauth-login'
 import {
   readOAuthIframeCallback,
@@ -41,7 +42,7 @@ type EmbeddedAuthorizationStatus =
   | { kind: 'consent' }
   | { kind: 'preparing' }
   | { kind: 'ready'; url: string }
-  | { kind: 'failed'; message: string }
+  | { kind: 'failed'; message: string; retry: () => void }
 
 export type EmbeddedAuthorizationProps = {
   provider: EmbeddedOAuthProvider
@@ -49,11 +50,14 @@ export type EmbeddedAuthorizationProps = {
   consentGranted: boolean
   disabled: boolean
   redirectTo?: string
-  /** Exchanges the callback code and finishes the login. */
+  /**
+   * Exchanges the callback code and finishes the login. A failure is reported
+   * by the completion itself and comes back as its message to show in place.
+   */
   onComplete: (
     callback: OAuthIframeCallback,
     redirectTo?: string
-  ) => Promise<void>
+  ) => Promise<EmbeddedOAuthOutcome>
   /** Top-level redirect, the honest fallback when the frame cannot show the provider. */
   onContinueInWindow: () => void
   className?: string
@@ -78,8 +82,12 @@ export function EmbeddedAuthorization(props: EmbeddedAuthorizationProps) {
     props.consentGranted ? { kind: 'preparing' } : { kind: 'consent' }
   )
   const iframeRef = useRef<HTMLIFrameElement>(null)
+  // The state issued for the current attempt; empty before it is issued and
+  // once its callback is being finished.
   const activeState = useRef('')
-  const consumed = useRef(false)
+  const [attempt, setAttempt] = useState(0)
+  // Restarting the authorization issues a new state and remounts the frame.
+  const retry = () => setAttempt((current) => current + 1)
 
   useEffect(() => {
     if (!props.consentGranted) {
@@ -87,9 +95,6 @@ export function EmbeddedAuthorization(props: EmbeddedAuthorizationProps) {
       return
     }
     let active = true
-    // A new authorization starts here, so a callback consumed by a previous
-    // one must not suppress the one this flow will receive.
-    consumed.current = false
     activeState.current = ''
     setStatus({ kind: 'preparing' })
     void (async () => {
@@ -117,25 +122,30 @@ export function EmbeddedAuthorization(props: EmbeddedAuthorizationProps) {
             AuthOperationError.from(error),
             t('OAuth failed')
           ),
+          retry,
         })
       }
     })()
     return () => {
       active = false
+      // Do not accept the old frame's code after this attempt was replaced.
+      activeState.current = ''
     }
     // The provider is identified by its slug; a re-render must not restart it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.provider.slug, props.consentGranted])
+  }, [props.provider.slug, props.consentGranted, attempt])
 
   // The listener is attached for the whole life of the authorization, not only
   // once the frame is ready: it is the only window in which the callback can
   // arrive, and attaching it late would race the frame's first navigation.
   // Nothing is accepted before a flow exists, because the reader requires the
-  // frame's own content window and the exact state issued for it.
+  // frame's own content window and the exact state issued for it. A failure to
+  // finish the sign-in is shown in place of the frame with a way to restart,
+  // instead of leaving a spent authorization that can never complete.
   useEffect(() => {
     if (!props.consentGranted) return
+    let mounted = true
     const onMessage = (event: MessageEvent<unknown>) => {
-      if (consumed.current) return
       const state = activeState.current
       if (!state) return
       const callback = readOAuthIframeCallback(
@@ -148,15 +158,36 @@ export function EmbeddedAuthorization(props: EmbeddedAuthorizationProps) {
         window.location.origin
       )
       if (!callback) return
-      consumed.current = true
+      // The code is spent on this attempt, whatever its outcome.
+      activeState.current = ''
       window.removeEventListener('message', onMessage)
-      void props.onComplete(callback, props.redirectTo)
+      void props
+        .onComplete(callback, props.redirectTo)
+        .then((outcome) => {
+          if (outcome.completed || !mounted) return
+          // Already reported by the completion; shown here as well, in place.
+          setStatus({ kind: 'failed', message: outcome.message, retry })
+        })
+        .catch((error: unknown) => {
+          if (!mounted) return
+          setStatus({
+            kind: 'failed',
+            message: getServerErrorMessage(
+              AuthOperationError.from(error),
+              t('OAuth failed')
+            ),
+            retry,
+          })
+        })
     }
     window.addEventListener('message', onMessage)
-    return () => window.removeEventListener('message', onMessage)
+    return () => {
+      mounted = false
+      window.removeEventListener('message', onMessage)
+    }
     // The handler only reads refs and the provider slug, which identify the flow.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.provider.slug, props.consentGranted])
+  }, [props.provider.slug, props.consentGranted, attempt])
 
   const title = t('{{provider}} authorization', {
     provider: props.provider.label,
@@ -190,6 +221,14 @@ export function EmbeddedAuthorization(props: EmbeddedAuthorizationProps) {
               <Alert variant='destructive' className='w-full max-w-sm'>
                 <AlertTitle>{t('OAuth failed')}</AlertTitle>
                 <AlertDescription>{status.message}</AlertDescription>
+                <Button
+                  type='button'
+                  variant='outline'
+                  disabled={props.disabled}
+                  onClick={status.retry}
+                >
+                  {t('Retry')}
+                </Button>
               </Alert>
             )}
             {status.kind === 'preparing' && (
