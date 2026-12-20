@@ -458,10 +458,7 @@ func (s *GeminiToChatStreamState) ConvertChunk(geminiResponse *dto.GeminiChatRes
 			candidate.Index,
 			s.sentGroundingAnnotations,
 		)
-		if choice.Delta.GetContentString() != "" ||
-			choice.Delta.GetReasoningContent() != "" ||
-			len(choice.Delta.ToolCalls) > 0 ||
-			len(choice.Delta.Annotations) > 0 {
+		if choice.Delta.HasGeminiPayload() {
 			hasPayload = true
 		}
 	}

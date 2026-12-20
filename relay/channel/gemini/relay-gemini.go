@@ -463,10 +463,7 @@ func GeminiChatStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *
 				m[tool.ID] = idx
 				tool.SetIndex(idx)
 			}
-			if choice.Delta.GetContentString() != "" ||
-				choice.Delta.GetReasoningContent() != "" ||
-				len(choice.Delta.ToolCalls) > 0 ||
-				len(choice.Delta.Annotations) > 0 {
+			if choice.Delta.HasGeminiPayload() {
 				hasDelta = true
 			}
 		}

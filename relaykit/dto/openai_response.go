@@ -100,6 +100,14 @@ type ChatCompletionsStreamResponseChoiceDelta struct {
 	Annotations json.RawMessage `json:"annotations,omitempty"`
 }
 
+// HasGeminiPayload distinguishes generated deltas from finish-only frames.
+// Cloud Code may send the signature separately after the reasoning text.
+func (c *ChatCompletionsStreamResponseChoiceDelta) HasGeminiPayload() bool {
+	return c.GetContentString() != "" || c.GetReasoningContent() != "" ||
+		(c.ReasoningSignature != nil && *c.ReasoningSignature != "") || len(c.ReasoningBlocks) > 0 ||
+		len(c.ToolCalls) > 0 || len(c.Annotations) > 0
+}
+
 func (c *ChatCompletionsStreamResponseChoiceDelta) SetContentString(s string) {
 	c.Content = &s
 }

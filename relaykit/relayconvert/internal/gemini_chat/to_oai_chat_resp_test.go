@@ -324,3 +324,17 @@ func TestGeminiToChatStreamGroundingArrivingLaterMatchesVerbatimText(t *testing.
 		{start: 5, end: 6, text: "晴"},
 	}, citations)
 }
+
+func TestGeminiStreamPreservesStandaloneThoughtSignature(t *testing.T) {
+	state := NewGeminiToChatStreamState("chatcmpl-test", 1)
+	var frame dto.GeminiChatResponse
+	require.NoError(t, kitutil.Unmarshal([]byte(`{"candidates":[{"index":0,"content":{"parts":[{"thoughtSignature":"sig-only"}]}}]}`), &frame))
+	chunks, err := state.ConvertChunk(&frame, "gemini-test", nil)
+	require.NoError(t, err)
+	require.Len(t, chunks, 1)
+	require.Len(t, chunks[0].Choices, 1)
+	choice := chunks[0].Choices[0]
+	require.NotNil(t, choice.Delta.ReasoningSignature)
+	assert.Equal(t, "sig-only", *choice.Delta.ReasoningSignature)
+	assert.Nil(t, choice.FinishReason)
+}
