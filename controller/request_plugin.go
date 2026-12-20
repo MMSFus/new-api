@@ -38,6 +38,28 @@ type requestPluginInstancesRequest struct {
 	Instances []request_plugin_setting.Instance `json:"instances"`
 }
 
+func GetRequestPluginTimeouts(c *gin.Context) {
+	common.ApiSuccess(c, request_plugin_setting.DefaultTimeouts())
+}
+
+// UpdateRequestPluginTimeouts saves the pair independently of the instance list.
+func UpdateRequestPluginTimeouts(c *gin.Context) {
+	var v request_plugin_setting.FetchTimeouts
+	if err := common.DecodeJson(c.Request.Body, &v); err != nil || !v.Valid() {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage(request_plugin_setting.InvalidTimeouts))
+		return
+	}
+	encoded, err := common.Marshal(v)
+	if err == nil {
+		err = model.UpdateOption(request_plugin_setting.TimeoutsOption, string(encoded))
+	}
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, v)
+}
+
 func GetRequestPluginInstances(c *gin.Context) {
 	instances := request_plugin_setting.GetInstances()
 	if instances == nil {
@@ -99,6 +121,9 @@ func normalizeRequestPluginInstances(instances []request_plugin_setting.Instance
 		}
 	}
 	for _, instance := range instances {
+		if instance.Timeouts != nil && !instance.Timeouts.Valid() {
+			return nil, common.NewMessage(request_plugin_setting.InvalidTimeouts)
+		}
 		if instance.ID != "" {
 			if ids[instance.ID] {
 				return nil, common.NewMessage("Request plugin instance id {{id}} is used more than once", map[string]any{"id": instance.ID})

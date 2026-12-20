@@ -54,7 +54,12 @@ import {
   requestPluginConfigDefaults,
   toRequestPluginConfigDraft,
 } from '../lib/request-plugins'
-import type { RequestPluginInstance, RequestPluginScope } from '../types'
+import { useTimeoutForm } from '../lib/use-timeout-form'
+import type {
+  RequestPluginInstance,
+  RequestPluginScope,
+  RequestPluginTimeouts,
+} from '../types'
 import { PluginScopeSummary } from './plugin-scope-summary'
 import { RequestPluginConfigForm } from './request-plugin-config-form'
 import { RequestPluginPicker } from './request-plugin-picker'
@@ -62,9 +67,11 @@ import {
   RequestPluginIconTile,
   RequestPluginRunLine,
 } from './request-plugin-summary'
+import { TimeoutFields } from './request-plugin-timeouts'
 import { RequestPluginTryPanel } from './request-plugin-try-panel'
 
 type RequestPluginInstanceEditorProps = {
+  defaults?: RequestPluginTimeouts
   open: boolean
   /** Null adds a new instance, starting with the choice of plugin. */
   instance: RequestPluginInstance | null
@@ -205,6 +212,9 @@ function InstanceEditorDialog(props: RequestPluginInstanceEditorProps) {
   const [name, setName] = useState(props.instance?.name ?? '')
   const [renaming, setRenaming] = useState(false)
   const [enabled, setEnabled] = useState(props.instance?.enabled ?? true)
+  const [custom, setCustom] = useState(Boolean(props.instance?.timeouts))
+  const timeouts = useTimeoutForm(props.instance?.timeouts ?? props.defaults)
+  const invalidTimeouts = custom && !timeouts.valid
   // A new instance takes its place once a plugin is picked.
   const [scope, setScope] = useState<InstanceScope>(() => {
     if (props.instance?.plugin_scope) return 'plugin'
@@ -280,6 +290,7 @@ function InstanceEditorDialog(props: RequestPluginInstanceEditorProps) {
       global: scope === 'all',
       groups: scope === 'groups' ? groups : [],
       models: modelScope === 'chosen' ? models : [],
+      ...(custom ? { timeouts: timeouts.values } : {}),
       config,
     }
     if (!followsPlugin) return instance
@@ -301,7 +312,7 @@ function InstanceEditorDialog(props: RequestPluginInstanceEditorProps) {
       }
       config = parsed.config
     }
-    if (groupsMissing || modelsMissing) {
+    if (groupsMissing || modelsMissing || invalidTimeouts) {
       setShowAllErrors(true)
       return
     }
@@ -560,6 +571,38 @@ function InstanceEditorDialog(props: RequestPluginInstanceEditorProps) {
               <FieldError>{t('Pick at least one model')}</FieldError>
             )}
           </section>
+          <section className='flex flex-col gap-2.5'>
+            <Field orientation='horizontal'>
+              <FieldLabel htmlFor={`${formId}-custom`}>
+                {t('Custom timeouts')}
+              </FieldLabel>
+              <Switch
+                id={`${formId}-custom`}
+                checked={custom}
+                disabled={
+                  props.saving || (!props.defaults && !props.instance?.timeouts)
+                }
+                onCheckedChange={(checked) => {
+                  // Defaults can finish loading after the editor opens.
+                  if (checked && timeouts.values.single === undefined) {
+                    timeouts.form.reset(props.defaults)
+                  }
+                  setCustom(checked)
+                }}
+              />
+            </Field>
+            {custom && (
+              <TimeoutFields state={timeouts} disabled={props.saving} />
+            )}
+            {!custom && props.defaults && (
+              <FieldDescription>
+                {t(
+                  'Global defaults: {{single}} s per request, {{total}} s per hook.',
+                  props.defaults
+                )}
+              </FieldDescription>
+            )}
+          </section>
           {props.error && (
             <FieldError className='whitespace-pre-wrap'>
               {props.error}
@@ -570,7 +613,7 @@ function InstanceEditorDialog(props: RequestPluginInstanceEditorProps) {
           <RequestPluginTryPanel
             plugin={plugin}
             instance={
-              Object.keys(parsed.errors).length === 0
+              !invalidTimeouts && Object.keys(parsed.errors).length === 0
                 ? buildInstance(parsed.config)
                 : null
             }

@@ -62,6 +62,18 @@ var errFetchResponseBudget = fmt.Errorf("utils.fetch allows at most %d response 
 
 type fetcherContextKey struct{}
 
+type fetchTimeoutKey struct{}
+type fetchLimits struct{ single, total time.Duration }
+
+// WithFetchTimeouts scopes the host's network limits to one hook context.
+// The parent deadline still wins. Other calls on a pooled engine are unaffected.
+func WithFetchTimeouts(ctx context.Context, single, total time.Duration) context.Context {
+	if single <= 0 || total < single {
+		return ctx
+	}
+	return context.WithValue(ctx, fetchTimeoutKey{}, fetchLimits{single, total})
+}
+
 // postFetchHooks may POST through utils.fetch for credential exchanges,
 // scheduled account maintenance and calls to request processing services.
 var postFetchHooks = map[string]bool{"login": true, "refresh": true, "revoke": true, "exchangeKey": true, "scheduled": true, "ingress": true, "egress": true, ReplyHook: true, ReportHook: true}
@@ -124,14 +136,18 @@ func (c *runtimeCall) fetch(r *moejs.Realm, argument moejs.Value) (moejs.Value, 
 		return moejs.Undefined(), errFetchResponseBudget
 	}
 	request.priorResponseBytes = c.fetchResponseBytes
-	remaining := maxFetchTimePerCall - c.fetchTime
+	limits, ok := c.ctx.Value(fetchTimeoutKey{}).(fetchLimits)
+	if !ok {
+		limits = fetchLimits{fetchTimeout, maxFetchTimePerCall}
+	}
+	remaining := limits.total - c.fetchTime
 	if remaining <= 0 {
-		return moejs.Undefined(), fmt.Errorf("utils.fetch requests used up their %s per hook call", maxFetchTimePerCall)
+		return moejs.Undefined(), fmt.Errorf("utils.fetch requests used up their %s per hook call", limits.total)
 	}
 	c.fetches++
-	timeout, timeoutCause := fetchTimeout, fmt.Errorf("utils.fetch to %s timed out after %s", host, fetchTimeout)
-	if remaining < fetchTimeout {
-		timeout, timeoutCause = remaining, fmt.Errorf("utils.fetch to %s ran past the %s of requests per hook call", host, maxFetchTimePerCall)
+	timeout, timeoutCause := limits.single, fmt.Errorf("utils.fetch to %s timed out after %s", host, limits.single)
+	if remaining < limits.single {
+		timeout, timeoutCause = remaining, fmt.Errorf("utils.fetch to %s ran past the %s of requests per hook call", host, limits.total)
 	}
 
 	if source := c.mediaSource(); source != nil && request.Body != "" {

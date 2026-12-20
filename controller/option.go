@@ -213,7 +213,7 @@ func UpdateOption(c *gin.Context) {
 			return
 		}
 		// The request plugin API validates each instance config.
-		if option.Key == request_plugin_setting.InstancesOption {
+		if option.Key == request_plugin_setting.InstancesOption || option.Key == request_plugin_setting.TimeoutsOption {
 			common.ApiErrorT(c, "Request plugin instances cannot be changed through the general settings API")
 			return
 		}

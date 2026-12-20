@@ -21,7 +21,6 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
-	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/request_plugin_setting"
 
 	"github.com/gin-gonic/gin"
@@ -372,7 +371,7 @@ func (job *reportJob) run() {
 		tctx := job.tctx
 		tctx.Instance = jsplugin.TransformInstance{ID: target.instance.ID, Name: target.instance.Name}
 		tctx.Config = target.instance.Config
-		ctx := jsplugin.WithFetcher(context.Background(), service.RequestPluginFetcher(target.plugin, target.instance.Config))
+		ctx := fetchContext(context.Background(), target.plugin, target.instance)
 		if err := target.plugin.CallReport(ctx, tctx, encoded); err != nil {
 			class := jsplugin.TransformErrorFailed
 			var transformErr *jsplugin.TransformError

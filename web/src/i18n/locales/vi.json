@@ -1,5 +1,13 @@
 {
   "translation": {
+    "Global timeouts": "Thời gian chờ chung",
+    "Custom timeouts": "Tùy chỉnh thời gian chờ",
+    "Per HTTP request (s)": "Mỗi yêu cầu HTTP (giây)",
+    "Total per hook (s)": "Tổng mỗi lần gọi (giây)",
+    "Global defaults: {{single}} s per request, {{total}} s per hook.": "Dùng mặc định chung {{single}} giây mỗi yêu cầu, {{total}} giây mỗi lần gọi.",
+    "Each hook call has a separate time budget for all its HTTP requests.": "Mỗi lần gọi hook tính tổng thời gian của tất cả yêu cầu HTTP trong lần gọi đó.",
+    "Applies to request processing instances without custom timeouts.": "Áp dụng cho các phiên bản xử lý yêu cầu chưa tùy chỉnh thời gian chờ.",
+    "Use whole seconds from 1 to 300. Total must be at least the single request timeout.": "Nhập số giây nguyên từ 1 đến 300. Tổng phải lớn hơn hoặc bằng thời gian chờ của một yêu cầu.",
     "360": "360",
     "1000": "1000",
     "10000": "10000",

@@ -17,7 +17,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, Pencil, Play, Plus, Trash2 } from 'lucide-react'
+import {
+  ArrowDown,
+  ArrowUp,
+  Clock,
+  Pencil,
+  Play,
+  Plus,
+  Trash2,
+} from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -40,6 +48,7 @@ import {
 import { getEnabledModels, getGroups } from '@/features/channels/api'
 import { NodeSyncIndicator } from '@/features/system-info/components/node-sync-indicator'
 import {
+  getRequestPluginTimeouts,
   listRequestPluginInstances,
   listRequestPluginOptions,
   saveRequestPluginInstances,
@@ -48,6 +57,7 @@ import { PluginIcon } from '@/features/task-plugins/components/plugin-icon'
 import { PluginScopeSummary } from '@/features/task-plugins/components/plugin-scope-summary'
 import { RequestPluginDryRunDialog } from '@/features/task-plugins/components/request-plugin-dry-run-dialog'
 import { RequestPluginInstanceEditor } from '@/features/task-plugins/components/request-plugin-instance-editor'
+import { TimeoutDialog } from '@/features/task-plugins/components/request-plugin-timeouts'
 import { localizedPluginName } from '@/features/task-plugins/lib/plugin-name'
 import { pluginScopeNeedsReview } from '@/features/task-plugins/lib/plugin-scope'
 import {
@@ -73,6 +83,11 @@ export function RequestProcessing() {
   const [deleteTarget, setDeleteTarget] =
     useState<RequestPluginInstance | null>(null)
   const [dryRunOpen, setDryRunOpen] = useState(false)
+  const [timeoutsOpen, setTimeoutsOpen] = useState(false)
+  const defaults = useQuery({
+    queryKey: ['request-plugin-timeouts'],
+    queryFn: getRequestPluginTimeouts,
+  })
   const instancesQuery = useQuery({
     queryKey: REQUEST_PLUGIN_INSTANCES_QUERY_KEY,
     queryFn: listRequestPluginInstances,
@@ -317,6 +332,19 @@ export function RequestProcessing() {
           <NodeSyncIndicator topics={['options']} />
           <Button
             variant='outline'
+            disabled={defaults.isPending || busy}
+            onClick={() => {
+              if (defaults.data) setTimeoutsOpen(true)
+              else void defaults.refetch()
+            }}
+          >
+            <Clock aria-hidden='true' />
+            {defaults.isError && !defaults.data
+              ? t('Retry')
+              : t('Global timeouts')}
+          </Button>
+          <Button
+            variant='outline'
             disabled={!instancesQuery.isSuccess}
             onClick={() => setDryRunOpen(true)}
           >
@@ -342,7 +370,14 @@ export function RequestProcessing() {
           </div>
         </SectionPageLayout.Content>
       </SectionPageLayout>
+      {timeoutsOpen && defaults.data && (
+        <TimeoutDialog
+          defaults={defaults.data}
+          onClose={() => setTimeoutsOpen(false)}
+        />
+      )}
       <RequestPluginInstanceEditor
+        defaults={defaults.data}
         open={editing !== null}
         instance={editing === 'new' ? null : editing}
         plugins={plugins}
