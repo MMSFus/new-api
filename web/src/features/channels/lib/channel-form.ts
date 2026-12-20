@@ -952,10 +952,12 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
     settingObj.upstream_cost_ratio_sync_enabled = true
     const syncMin = formData.upstream_cost_ratio_sync_min?.trim() ?? ''
     const syncMax = formData.upstream_cost_ratio_sync_max?.trim() ?? ''
-    if (syncMin !== '')
+    if (syncMin !== '') {
       settingObj.upstream_cost_ratio_sync_min = Number(syncMin)
-    if (syncMax !== '')
+    }
+    if (syncMax !== '') {
       settingObj.upstream_cost_ratio_sync_max = Number(syncMax)
+    }
   }
   if (formData.no_charge_empty_failure === true) {
     settingObj.no_charge_empty_failure = true
