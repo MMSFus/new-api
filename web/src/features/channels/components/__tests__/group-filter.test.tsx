@@ -150,6 +150,7 @@ it('shows a channel group named "image" verbatim in the filter and searches that
   const user = userEvent.setup()
   const { get, router } = await renderChannels()
 
+  await user.click(screen.getByRole('button', { name: 'More filters' }))
   await user.click(getGroupFilterTrigger())
   expect(
     await screen.findByRole('option', { name: '全部分组' })
@@ -172,6 +173,7 @@ it('keeps masked channel groups distinct and out of item identity and search whi
   const { router } = await renderChannels()
 
   await user.click(screen.getByRole('button', { name: 'Hide' }))
+  await user.click(screen.getByRole('button', { name: 'More filters' }))
   await user.click(getGroupFilterTrigger())
   const masked = await screen.findAllByRole('option', { name: '••••' })
   expect(masked).toHaveLength(2)
