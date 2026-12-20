@@ -29,16 +29,18 @@
     "electron-builder": "^26.15.3"
   },
   "overrides": {
-    "@electron/asar": "4.3.2",
+    "@electron/asar": "4.3.4",
     "@electron/get": {
       "undici": "7.30.2"
     },
     "@electron/universal": "3.0.6",
     "fast-uri": "3.1.9",
-    "minimatch": "11.0.9",
     "node-gyp": {
       "undici": "6.29.1"
-    }
+    },
+    "glob": "15.0.3",
+    "minimatch@>=7": "11.0.13",
+    "tar": "8.1.8"
   },
   "build": {
     "appId": "com.newapi.desktop",

@@ -141,7 +141,8 @@ func taskIsSubscription(task *model.Task) bool {
 // taskAdjustFunding 调整任务的资金来源（钱包或订阅），delta > 0 表示扣费，delta < 0 表示退还。
 func taskAdjustFunding(task *model.Task, delta int) error {
 	if taskIsSubscription(task) {
-		return model.PostConsumeUserSubscriptionDelta(task.PrivateData.SubscriptionId, int64(delta))
+		_, err := model.SettleUserSubscriptionDelta(task.PrivateData.SubscriptionId, int64(delta))
+		return err
 	}
 	// 钱包：扣费明细先与持久化额度对齐（提交阶段结算可能已退还尾部），
 	// 退还按明细尾部退回原余额桶，补扣按任务分组的可用余额扣减（不足记欠费）。

@@ -31,7 +31,12 @@ import {
   type ViewMode,
 } from '../constants'
 import { filterAndSortModels, extractAllTags } from '../lib/filters'
-import type { PricingConfigGroup, PricingModel, TokenUnit } from '../types'
+import type {
+  PricingConfigGroup,
+  ModelOrder,
+  PricingModel,
+  TokenUnit,
+} from '../types'
 
 type FilterState = {
   search?: string
@@ -57,6 +62,7 @@ const EMPTY_CONFIG_GROUPS: PricingConfigGroup[] = []
 
 export function useFilters(
   models: PricingModel[],
+  modelOrder?: ModelOrder,
   configGroups: PricingConfigGroup[] = EMPTY_CONFIG_GROUPS
 ) {
   const search = useSearch({ from: '/pricing/' })
@@ -75,7 +81,7 @@ export function useFilters(
 
   const searchInput = filterState.search || ''
   const debouncedSearchInput = useDebounce(searchInput, 200)
-  const sortBy = filterState.sort || SORT_OPTIONS.NAME
+  const sortBy = filterState.sort || SORT_OPTIONS.RECOMMENDED
   const vendorFilter = filterState.vendor || FILTER_ALL
   const groupFilter = filterState.group || FILTER_ALL
   const quotaTypeFilter = filterState.quotaType || QUOTA_TYPES.ALL
@@ -104,7 +110,7 @@ export function useFilters(
   )
   const setSortBy = useCallback(
     (v: string) =>
-      updateFilters({ sort: v === SORT_OPTIONS.NAME ? undefined : v }),
+      updateFilters({ sort: v === SORT_OPTIONS.RECOMMENDED ? undefined : v }),
     [updateFilters]
   )
   const setVendorFilter = useCallback(
@@ -163,10 +169,12 @@ export function useFilters(
       tag: tagFilter,
       sortBy,
       configGroups,
+      modelOrder,
     })
   }, [
     models,
     configGroups,
+    modelOrder,
     debouncedSearchInput,
     vendorFilter,
     groupFilter,

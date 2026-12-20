@@ -55,6 +55,7 @@ export function Pricing() {
     groupRateLimits,
     configGroups,
     groupBalanceBuckets,
+    modelOrder,
     isLoading,
     priceRate,
     usdExchangeRate,
@@ -87,7 +88,7 @@ export function Pricing() {
     availableTags,
     clearFilters,
     clearSearch,
-  } = useFilters(models || [], configGroups)
+  } = useFilters(models || [], modelOrder, configGroups)
 
   const handleModelClick = useCallback((modelName: string) => {
     setSelectedModelName(modelName)

@@ -324,6 +324,33 @@ func TestNormalizeCreditsUnexplainedQuotaToGift(t *testing.T) {
 	}
 }
 
+func TestBucketCreditRearmsReminderOnlyWhenTotalRecovers(t *testing.T) {
+	truncateTables(t)
+	resetBatchUpdateTestState(t)
+	threshold, redis := common.QuotaRemindThreshold, common.RedisEnabled
+	common.QuotaRemindThreshold, common.RedisEnabled = 100, false
+	user := createBalanceTestUser(t, "default", BalanceBuckets{Topup: 50, Gift: 20})
+	t.Cleanup(func() {
+		common.QuotaRemindThreshold, common.RedisEnabled = threshold, redis
+		quotaReminderMarks.Delete(user.Id)
+	})
+	require.NoError(t, ClearWalletQuotaReminder(user.Id))
+	claim := func(want bool) {
+		t.Helper()
+		due, err := ClaimWalletQuotaReminder(user.Id, true)
+		require.NoError(t, err)
+		assert.Equal(t, want, due)
+	}
+	claim(true)
+	_, err := AdjustUserBalanceBucket(user.Id, common.RoleRootUser, "gift", "add", 29)
+	require.NoError(t, err)
+	claim(false)
+	_, err = AdjustUserBalanceBucket(user.Id, common.RoleRootUser, "topup", "add", 1)
+	require.NoError(t, err)
+	require.NoError(t, DecreaseUserQuota(user.Id, 1, true))
+	claim(true)
+}
+
 func TestAdjustUserBalanceBucket(t *testing.T) {
 	truncateTables(t)
 	resetBatchUpdateTestState(t)

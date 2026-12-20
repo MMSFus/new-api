@@ -146,9 +146,9 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'relaykit/go.sum', 'tokenkit/go.sum') }}-${{ github.sha }}
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'relaykit/go.sum', 'tokenkit/go.sum', 'pluginkit/go.sum') }}-${{ github.sha }}
           restore-keys: |
-            go-${{ runner.os }}-${{ hashFiles('go.sum', 'relaykit/go.sum', 'tokenkit/go.sum') }}-
+            go-${{ runner.os }}-${{ hashFiles('go.sum', 'relaykit/go.sum', 'tokenkit/go.sum', 'pluginkit/go.sum') }}-
             go-${{ runner.os }}-
 
       - name: Create frontend embed placeholder
@@ -166,6 +166,10 @@ jobs:
         working-directory: tokenkit
         run: go vet ./...
 
+      - name: Vet pluginkit independently
+        working-directory: pluginkit
+        run: go vet ./...
+
       - name: Build root module
         run: go build ./...
 
@@ -177,7 +181,11 @@ jobs:
         working-directory: tokenkit
         run: go build ./...
 
-      - name: Test root, relaykit, and tokenkit modules
+      - name: Build pluginkit independently
+        working-directory: pluginkit
+        run: go build ./...
+
+      - name: Test root, relaykit, tokenkit, and pluginkit modules
         run: make test
 
       # A full check saves the cache for later pushes of the same branch.
@@ -188,7 +196,7 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'relaykit/go.sum', 'tokenkit/go.sum') }}-${{ github.sha }}
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'relaykit/go.sum', 'tokenkit/go.sum', 'pluginkit/go.sum') }}-${{ github.sha }}
 
   # Database-dependent tests against real MySQL and PostgreSQL. Runs beside
   # the backend job so it never delays the required check.
@@ -238,9 +246,9 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'relaykit/go.sum', 'tokenkit/go.sum') }}-${{ github.sha }}
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'relaykit/go.sum', 'tokenkit/go.sum', 'pluginkit/go.sum') }}-${{ github.sha }}
           restore-keys: |
-            go-${{ runner.os }}-${{ hashFiles('go.sum', 'relaykit/go.sum', 'tokenkit/go.sum') }}-
+            go-${{ runner.os }}-${{ hashFiles('go.sum', 'relaykit/go.sum', 'tokenkit/go.sum', 'pluginkit/go.sum') }}-
             go-${{ runner.os }}-
 
       - name: Test log search on SQLite, MySQL, and PostgreSQL
@@ -365,16 +373,16 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'relaykit/go.sum', 'tokenkit/go.sum') }}-${{ github.sha }}
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'relaykit/go.sum', 'tokenkit/go.sum', 'pluginkit/go.sum') }}-${{ github.sha }}
           restore-keys: |
-            go-${{ runner.os }}-${{ hashFiles('go.sum', 'relaykit/go.sum', 'tokenkit/go.sum') }}-
+            go-${{ runner.os }}-${{ hashFiles('go.sum', 'relaykit/go.sum', 'tokenkit/go.sum', 'pluginkit/go.sum') }}-
             go-${{ runner.os }}-
 
       - name: Compile all modules
         run: |
           mkdir -p web/dist
           touch web/dist/index.html
-          for dir in . relaykit tokenkit; do
+          for dir in . relaykit tokenkit pluginkit; do
             (cd "$dir" && go vet ./... && go test -run '^$' ./... > /dev/null)
           done
 
@@ -384,7 +392,7 @@ jobs:
           path: |
             ~/.cache/go-build
             ~/go/pkg/mod
-          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'relaykit/go.sum', 'tokenkit/go.sum') }}-${{ github.sha }}
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum', 'relaykit/go.sum', 'tokenkit/go.sum', 'pluginkit/go.sum') }}-${{ github.sha }}
 
   # Images are built only from main. The 30s wait lets a newer merge cancel
   # this run through the concurrency group, so only the latest is published.
