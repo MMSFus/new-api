@@ -219,6 +219,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/plugin/task/:key/dryrun":              accessTokenScopeRule("plugin:write"),
 	"DELETE /api/plugin/task/:key/versions/:version": accessTokenScopeRule("plugin:write"),
 	// router/api-router.go: /api/request_plugin
+	"GET /api/request_plugin/timeouts":  accessTokenScopeRule("plugin:read"),
+	"PUT /api/request_plugin/timeouts":  accessTokenScopeRule("plugin:write"),
 	"PUT /api/request_plugin/instances": accessTokenScopeRule("plugin:write"),
 	"POST /api/request_plugin/dry_run":  accessTokenScopeRule("plugin:write"),
 

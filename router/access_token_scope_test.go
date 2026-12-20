@@ -159,6 +159,16 @@ func TestAccessTokenRouteRulesCoverEveryDashboardRoute(t *testing.T) {
 	}
 }
 
+func TestRequestPluginTimeoutScopes(t *testing.T) {
+	read, ok := middleware.AccessTokenRouteRule("GET /api/request_plugin/timeouts")
+	require.True(t, ok)
+	write, ok := middleware.AccessTokenRouteRule("PUT /api/request_plugin/timeouts")
+	require.True(t, ok)
+	assert.Equal(t, "plugin:read", read.Scope())
+	assert.Equal(t, "plugin:write", write.Scope())
+	assert.False(t, service.AccessTokenScopeGranted([]string{read.Scope()}, write.Scope()))
+}
+
 func TestDashboardPerfMetricsRequiresAdminReadAccess(t *testing.T) {
 	setupRelayRouterTestDB(t)
 	require.NoError(t, model.DB.AutoMigrate(&model.UserAccessToken{}, &model.AuditLog{}, &model.PerfMetric{}))
