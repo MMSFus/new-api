@@ -287,6 +287,9 @@ func runBalanceTransaction(userId int, fn func(tx *gorm.DB) (int, error)) (int, 
 			common.SysLog(fmt.Sprintf("failed to sync user %d balance delta to cache: %s", userId, cacheErr.Error()))
 		}
 	}
+	if delta > 0 {
+		rearmWalletQuotaReminderIfRecovered(userId)
+	}
 	return delta, nil
 }
 

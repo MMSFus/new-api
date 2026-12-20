@@ -23,6 +23,13 @@ Resolve customization conflicts in the merge commit, then open a pull request in
 
 Merge sync pull requests with **Create a merge commit**. Squash or rebase merges rewrite the upstream commits, so the next sync no longer sees them as merged and repeats the same conflicts. Do not rebase the sync branch onto `upstream/main` either, because that rewrites fork commits already on `main`. Feature pull requests may still be squash-merged.
 
+## Fork behavior to preserve during sync
+
+- Wallet reminders use the total across balance buckets. The balance transaction updates the cache once after commit and rearms reminders on recovery. Subscription settlement caps the final charge at the remaining allowance without charging the wallet for an overrun.
+- Keep Vidu task results and artifacts on the original creation URL. Empty stream refunds are opt-in per channel. Model recommendations apply to visible models and retain config-group filters.
+- Check pending Stripe top-ups and subscriptions before changing order identifiers. Reconcile any outstanding legacy orders with the payment provider before deployment.
+- Keep pluginkit in the Docker module download stage and in the independent module checks alongside relaykit and tokenkit.
+
 ## Image publishing
 
 CI (`.github/workflows/fork-ci.yml`) replaces the upstream `ci.yml`, which is kept unmodified so upstream syncs do not conflict, and is disabled in the fork's Actions settings.

@@ -74,6 +74,7 @@ export function usePricingData(enabled = true) {
     groupRateLimits: data?.group_rate_limits ?? {},
     configGroups: data?.config_groups ?? [],
     groupBalanceBuckets: data?.group_balance_buckets ?? {},
+    modelOrder: data?.model_order,
     isLoading,
     error,
     refetch,

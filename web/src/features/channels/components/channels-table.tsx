@@ -603,6 +603,7 @@ export function ChannelsTable() {
                 options: groupFilterOptions,
                 singleSelect: true,
                 secondary: true,
+                translateOptionLabels: false,
               },
             ],
             preActions: (

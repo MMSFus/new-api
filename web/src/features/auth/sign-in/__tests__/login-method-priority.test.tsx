@@ -64,10 +64,10 @@ vi.mock('@/features/auth/hooks/use-auth-redirect', () => ({
 vi.mock('@/features/auth/hooks/use-turnstile', () => ({
   useTurnstile: () => ({
     isTurnstileEnabled: false,
-    turnstileSiteKey: '',
-    turnstileToken: '',
-    setTurnstileToken: vi.fn(),
-    validateTurnstile: () => true,
+    turnstileReady: true,
+    turnstileProps: {},
+    turnstileWidgetKey: 0,
+    consumeTurnstileToken: () => '',
   }),
 }))
 
