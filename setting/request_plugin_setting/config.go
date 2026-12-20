@@ -12,6 +12,43 @@ import (
 // InstancesOption is the option key of the instance list.
 const InstancesOption = "request_plugin_setting.instances"
 
+const InvalidTimeouts = "Use whole seconds from 1 to 300. Total must be at least the single request timeout."
+const TimeoutsOption = "request_plugin_setting.timeouts"
+
+// FetchTimeouts is a pair of network limits in seconds for one hook invocation.
+type FetchTimeouts struct {
+	Single int `json:"single"`
+	Total  int `json:"total"`
+}
+
+func (v FetchTimeouts) Valid() bool {
+	return v.Single >= 1 && v.Total >= v.Single && v.Total <= 300
+}
+
+// Keep option reloads atomic so a hook never sees half of a new pair.
+type timeoutSetting struct{ FetchTimeouts }
+
+func (s *timeoutSetting) UnmarshalJSON(data []byte) error {
+	var v FetchTimeouts
+	if err := common.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	if !v.Valid() {
+		return common.NewMessage(InvalidTimeouts)
+	}
+	instancesMu.Lock()
+	s.FetchTimeouts = v
+	instancesMu.Unlock()
+	return nil
+}
+
+// DefaultTimeouts returns the current request processing defaults.
+func DefaultTimeouts() FetchTimeouts {
+	instancesMu.RLock()
+	defer instancesMu.RUnlock()
+	return requestPluginSetting.Timeouts.FetchTimeouts
+}
+
 // Instance is one configured use of a request plugin. Global instances run
 // on every request, group instances on the requests of their groups, and a
 // channel runs the instances its request_plugins setting lists. Models
@@ -25,14 +62,15 @@ const InstancesOption = "request_plugin_setting.instances"
 // update that narrows its scope applies at once, and one that widens it
 // reaches the new requests once an administrator confirms it again.
 type Instance struct {
-	ID      string          `json:"id"`
-	Name    string          `json:"name"`
-	Plugin  string          `json:"plugin"`
-	Enabled bool            `json:"enabled"`
-	Global  bool            `json:"global"`
-	Groups  []string        `json:"groups"`
-	Models  []string        `json:"models"`
-	Config  json.RawMessage `json:"config"`
+	ID       string          `json:"id"`
+	Name     string          `json:"name"`
+	Plugin   string          `json:"plugin"`
+	Enabled  bool            `json:"enabled"`
+	Global   bool            `json:"global"`
+	Groups   []string        `json:"groups"`
+	Models   []string        `json:"models"`
+	Config   json.RawMessage `json:"config"`
+	Timeouts *FetchTimeouts  `json:"timeouts,omitempty"`
 	// PluginScope is the confirmed scope of a plugin scope instance; nil for
 	// an instance placed by hand.
 	PluginScope *Scope `json:"plugin_scope,omitempty"`
@@ -69,10 +107,11 @@ func (list *Instances) UnmarshalJSON(data []byte) error {
 }
 
 type RequestPluginSetting struct {
-	Instances Instances `json:"instances"`
+	Timeouts  timeoutSetting `json:"timeouts"`
+	Instances Instances      `json:"instances"`
 }
 
-var requestPluginSetting = RequestPluginSetting{Instances: Instances{}}
+var requestPluginSetting = RequestPluginSetting{Instances: Instances{}, Timeouts: timeoutSetting{FetchTimeouts{Single: 15, Total: 30}}}
 
 func init() {
 	config.GlobalConfig.Register("request_plugin_setting", &requestPluginSetting)

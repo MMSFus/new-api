@@ -52,6 +52,16 @@ const (
 // unavailableLogged is when each unavailable instance was last logged.
 var unavailableLogged sync.Map
 
+// fetchContext binds a fresh network budget to the instance running this hook.
+func fetchContext(ctx context.Context, plugin *jsplugin.LoadedPlugin, instance *request_plugin_setting.Instance) context.Context {
+	limits := request_plugin_setting.DefaultTimeouts()
+	if instance.Timeouts != nil && instance.Timeouts.Valid() {
+		limits = *instance.Timeouts
+	}
+	ctx = jsplugin.WithFetchTimeouts(ctx, time.Duration(limits.Single)*time.Second, time.Duration(limits.Total)*time.Second)
+	return jsplugin.WithFetcher(ctx, service.RequestPluginFetcher(plugin, instance.Config))
+}
+
 // logUnavailable logs an instance whose plugin did not load, at most once a
 // minute per instance.
 func logUnavailable(instance *request_plugin_setting.Instance, loadErr string) {
@@ -460,7 +470,7 @@ func (p *Plan) runInstance(ctx context.Context, call Call, instance *request_plu
 	hookCtx := ctx
 	if call.Stage == StageIngress || call.Stage == StageEgress {
 		// They may reach the instance's own service, such as a moderation API.
-		hookCtx = jsplugin.WithFetcher(ctx, service.RequestPluginFetcher(plugin, instance.Config))
+		hookCtx = fetchContext(ctx, plugin, instance)
 	}
 	attachments := newCallMedia(&p.media, view, media, call.form)
 	result, err := plugin.CallTransform(hookCtx, jsplugin.TransformContext{

@@ -1,5 +1,13 @@
 {
   "translation": {
+    "Global timeouts": "Délais globaux",
+    "Custom timeouts": "Délais personnalisés",
+    "Per HTTP request (s)": "Par requête HTTP (s)",
+    "Total per hook (s)": "Total par appel (s)",
+    "Global defaults: {{single}} s per request, {{total}} s per hook.": "Délais globaux de {{single}} s par requête et {{total}} s par appel.",
+    "Each hook call has a separate time budget for all its HTTP requests.": "Le délai total couvre toutes les requêtes HTTP d’un même appel du hook.",
+    "Applies to request processing instances without custom timeouts.": "Ces délais s’appliquent aux instances de traitement sans délais personnalisés.",
+    "Use whole seconds from 1 to 300. Total must be at least the single request timeout.": "Saisissez des secondes entières de 1 à 300. Le total doit être au moins égal au délai par requête.",
     "360": "360",
     "1000": "1000",
     "10000": "10000",

@@ -24,7 +24,6 @@ import (
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
-	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/request_plugin_setting"
 
 	"github.com/gin-gonic/gin"
@@ -389,7 +388,7 @@ func (r *replyCheck) callTarget(target *replyTarget, outputs []jsplugin.ReplyOut
 		Instance:      jsplugin.TransformInstance{ID: target.instance.ID, Name: target.instance.Name},
 		Config:        target.instance.Config,
 	}
-	ctx := jsplugin.WithFetcher(r.ctx, service.RequestPluginFetcher(target.plugin, target.instance.Config))
+	ctx := fetchContext(r.ctx, target.plugin, target.instance)
 	started := time.Now()
 	result, err := target.plugin.CallReply(ctx, tctx, r.stream, outputs)
 	target.duration += time.Since(started)

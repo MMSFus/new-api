@@ -2069,9 +2069,26 @@ export function parseTaskResult() { return {}; }`,
 		})
 	}
 
+	original := request_plugin_setting.DefaultTimeouts()
+	t.Cleanup(func() {
+		data, err := common.Marshal(original)
+		require.NoError(t, err)
+		require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{request_plugin_setting.TimeoutsOption: string(data)}))
+	})
+	for _, bad := range []string{`{"single":0,"total":1}`, `{"single":30,"total":29}`, `{"single":1,"total":301}`, `{"single":1.5,"total":2}`} {
+		status, _ := call(UpdateRequestPluginTimeouts, http.MethodPut, bad)
+		assert.Equal(t, http.StatusBadRequest, status)
+		status, _ = call(UpdateRequestPluginInstances, http.MethodPut, `{"instances":[{"name":"A","plugin":"rp-api","timeouts":`+bad+`}]}`)
+		assert.Equal(t, http.StatusBadRequest, status)
+	}
+	assert.Equal(t, original, request_plugin_setting.DefaultTimeouts())
+	status, result := call(UpdateRequestPluginTimeouts, http.MethodPut, `{"single":30,"total":60}`)
+	require.Equal(t, http.StatusOK, status, result)
+	assert.Equal(t, request_plugin_setting.FetchTimeouts{Single: 30, Total: 60}, request_plugin_setting.DefaultTimeouts())
+
 	// An older console still sends required; the plugin decides failures now.
 	code, body := call(UpdateRequestPluginInstances, http.MethodPut, `{"instances":[
-		{"name":" First ","plugin":"rp-api","enabled":true,"required":true,"global":true},
+		{"name":" First ","plugin":"rp-api","enabled":true,"required":true,"global":true,"timeouts":{"single":20,"total":40}},
 		{"id":"rp_keepme1","name":"Second","plugin":"rp-api","groups":["vip"],"models":[" gpt-4o ","gpt-4o","claude"],"config":{"limit":5}},
 		{"name":"Gone","plugin":"missing"}]}`)
 	require.Equal(t, http.StatusOK, code, body)
@@ -2086,6 +2103,8 @@ export function parseTaskResult() { return {}; }`,
 	require.Len(t, instances, 3)
 	assert.Regexp(t, `^rp_[a-z0-9]{8}$`, instances[0].ID)
 	assert.Equal(t, "First", instances[0].Name)
+	assert.Equal(t, &request_plugin_setting.FetchTimeouts{Single: 20, Total: 40}, instances[0].Timeouts)
+	assert.Nil(t, instances[1].Timeouts)
 	assert.JSONEq(t, `{"limit":3}`, string(instances[0].Config))
 	assert.Equal(t, []string{}, instances[0].Groups)
 	// Models are trimmed and listed once; none means every model.

@@ -26,7 +26,8 @@ export interface HostUtils {
   /** Sends a synchronous request and returns redirects to the caller.
    * Driver hooks can read from the channel Base URL host and allowedHosts. login, refresh, revoke, exchangeKey and scheduled can also POST.
    * ingress, egress, reply and report may POST to allowedHosts and the hosts of the instance's url config values.
-   * Each hook call allows up to 4 fetches, 15 s per fetch and 30 s in total.
+   * Each hook call allows up to 4 fetches, by default 15 s per fetch and 30 s in total.
+   * Request processing administrators may override both limits globally or per instance.
    * Response bodies may use up to 4 MiB each and 8 MiB in total, including bytes read from failed responses.
    * In a stage hook, the host streams each "[media:N]" ref used as a JSON string value in the body as that file's data URL, up to 8 refs and 32 MiB of file data per body. */
   fetch(request: FetchRequest): FetchResponse;

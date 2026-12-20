@@ -180,4 +180,5 @@ var (
 	ValidateServiceURL          = pluginkit.ValidateServiceURL
 	ValidateV1Meta              = pluginkit.ValidateV1Meta
 	WithFetcher                 = pluginkit.WithFetcher
+	WithFetchTimeouts           = pluginkit.WithFetchTimeouts
 )

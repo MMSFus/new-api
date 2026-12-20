@@ -308,6 +308,8 @@ func SetApiRouter(router *gin.Engine) {
 		requestPluginRoute.Use(middleware.RootAuth())
 		{
 			requestPluginRoute.PUT("/instances", controller.UpdateRequestPluginInstances)
+			requestPluginRoute.GET("/timeouts", controller.GetRequestPluginTimeouts)
+			requestPluginRoute.PUT("/timeouts", controller.UpdateRequestPluginTimeouts)
 			requestPluginRoute.POST("/dry_run", controller.DryRunRequestPlugins)
 		}
 		registerChannelRoutes(apiRouter)

@@ -22,6 +22,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 	"unsafe"
@@ -851,6 +852,29 @@ export function fetchFiveTimes() {
 	value, err = engine.Call(ctx, "fetchFiveTimes")
 	require.NoError(t, err)
 	assert.Equal(t, []any{"utils.fetch allows at most 4 requests per hook call"}, value)
+}
+
+func TestFetchTimeoutsAreScopedToOneCall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		engine, err := Compile(`export function run() {return utils.fetch({url:"https://api.example/"}).body;} export function twice(){run();return run();}`, Options{Key: "fetch-timeouts"})
+		require.NoError(t, err)
+		var budgets []time.Duration
+		ctx := WithFetcher(t.Context(), func(ctx context.Context, _ FetchRequest) (FetchResponse, error) {
+			deadline, ok := ctx.Deadline()
+			assert.True(t, ok)
+			budgets = append(budgets, time.Until(deadline))
+			time.Sleep(8 * time.Second) // Virtual network time consumes the hook's budget.
+			return FetchResponse{Status: 200, Body: []byte(`true`)}, nil
+		})
+		custom := WithFetchTimeouts(ctx, 20*time.Second, 25*time.Second)
+		_, err = engine.Call(custom, "twice")
+		require.NoError(t, err)
+		_, err = engine.Call(custom, "run")
+		require.NoError(t, err)
+		_, err = engine.Call(ctx, "run")
+		require.NoError(t, err)
+		assert.Equal(t, []time.Duration{20 * time.Second, 17 * time.Second, 20 * time.Second, 15 * time.Second}, budgets)
+	})
 }
 
 func TestEngineFetchLendsItsExecutionSlot(t *testing.T) {

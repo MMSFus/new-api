@@ -1,5 +1,13 @@
 {
   "translation": {
+    "Global timeouts": "全局超时设置",
+    "Custom timeouts": "自定义超时",
+    "Per HTTP request (s)": "单次 HTTP 请求（秒）",
+    "Total per hook (s)": "累计超时（秒）",
+    "Global defaults: {{single}} s per request, {{total}} s per hook.": "继承全局设置，单次 {{single}} 秒，累计 {{total}} 秒。",
+    "Each hook call has a separate time budget for all its HTTP requests.": "每次调用插件时，所有 HTTP 请求的耗时合并计算。",
+    "Applies to request processing instances without custom timeouts.": "适用于未自定义超时的请求处理实例。",
+    "Use whole seconds from 1 to 300. Total must be at least the single request timeout.": "请输入 1 到 300 的整数秒数，累计超时不能小于单次超时。",
     "360": "360",
     "1000": "1000",
     "10000": "10000",

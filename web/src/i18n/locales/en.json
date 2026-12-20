@@ -1,5 +1,13 @@
 {
   "translation": {
+    "Global timeouts": "Global timeouts",
+    "Custom timeouts": "Custom timeouts",
+    "Per HTTP request (s)": "Per HTTP request (s)",
+    "Total per hook (s)": "Total per hook (s)",
+    "Global defaults: {{single}} s per request, {{total}} s per hook.": "Global defaults: {{single}} s per request, {{total}} s per hook.",
+    "Each hook call has a separate time budget for all its HTTP requests.": "Each hook call has a separate time budget for all its HTTP requests.",
+    "Applies to request processing instances without custom timeouts.": "Applies to request processing instances without custom timeouts.",
+    "Use whole seconds from 1 to 300. Total must be at least the single request timeout.": "Use whole seconds from 1 to 300. Total must be at least the single request timeout.",
     "360": "360",
     "1000": "1000",
     "10000": "10000",

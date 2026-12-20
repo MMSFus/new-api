@@ -1,5 +1,13 @@
 {
   "translation": {
+    "Global timeouts": "全体のタイムアウト",
+    "Custom timeouts": "タイムアウトを個別に設定",
+    "Per HTTP request (s)": "HTTP リクエストごと（秒）",
+    "Total per hook (s)": "フックごとの合計（秒）",
+    "Global defaults: {{single}} s per request, {{total}} s per hook.": "全体設定を使用中。リクエストごとに {{single}} 秒、フックごとに合計 {{total}} 秒。",
+    "Each hook call has a separate time budget for all its HTTP requests.": "フックの呼び出しごとに、すべての HTTP リクエストの時間を合算します。",
+    "Applies to request processing instances without custom timeouts.": "個別設定のないリクエスト処理インスタンスに適用します。",
+    "Use whole seconds from 1 to 300. Total must be at least the single request timeout.": "1～300 の整数で入力してください。合計は単一リクエスト以上にしてください。",
     "360": "360",
     "1000": "1000",
     "10000": "10000",

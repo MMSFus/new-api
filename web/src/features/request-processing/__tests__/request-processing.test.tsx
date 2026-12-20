@@ -147,6 +147,9 @@ beforeEach(() => {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/request_plugin/timeouts') {
+      return { data: { success: true, data: { single: 15, total: 30 } } }
+    }
     if (url === '/api/request_plugin/instances') {
       return { data: { success: true, data: { instances } } }
     }
@@ -215,6 +218,45 @@ async function openNewInstance() {
   )
   return { user, dialog: screen.getByRole('dialog') }
 }
+
+test('saving global timeouts updates inherited values without replacing the instance list', async () => {
+  const user = userEvent.setup()
+  const save = vi.spyOn(api, 'put').mockImplementation(async (_url, data) => ({
+    data: { success: true, data },
+  }))
+  renderInstances()
+  await screen.findByText('Block secrets')
+  await user.click(screen.getByRole('button', { name: 'Global timeouts' }))
+  const dialog = within(screen.getByRole('dialog'))
+  const single = dialog.getByRole('spinbutton', {
+    name: 'Per HTTP request (s)',
+  })
+  await user.clear(single)
+  await user.type(single, '31')
+  const total = dialog.getByRole('spinbutton', { name: 'Total per hook (s)' })
+  expect(total).toHaveAttribute('aria-invalid', 'true')
+  expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled()
+  await user.clear(total)
+  await user.type(total, '60')
+  await user.click(dialog.getByRole('button', { name: 'Save' }))
+  await waitFor(() =>
+    expect(save).toHaveBeenCalledWith(
+      '/api/request_plugin/timeouts',
+      { single: 31, total: 60 },
+      expect.anything()
+    )
+  )
+  await user.click(screen.getByRole('button', { name: 'Add' }))
+  await user.click(
+    await screen.findByRole('button', { name: /Request filter/ })
+  )
+  await user.click(
+    await screen.findByRole('switch', { name: 'Custom timeouts' })
+  )
+  expect(
+    screen.getByRole('spinbutton', { name: 'Per HTTP request (s)' })
+  ).toHaveValue(31)
+})
 
 test('the page shows its title and each instance in order with its scope and plugin', async () => {
   renderInstances()
@@ -361,6 +403,30 @@ test('a new instance renders every config field type with the schema defaults pr
   )
 })
 
+test('turning off a saved override restores inheritance while preserving other instances', async () => {
+  instances[0].timeouts = { single: 40, total: 90 }
+  const put = mockSave()
+  const user = userEvent.setup()
+  renderInstances()
+  await user.click(
+    await screen.findByRole('button', { name: 'Edit Block secrets' })
+  )
+  const editor = within(screen.getByRole('dialog'))
+  expect(
+    editor.getByRole('spinbutton', { name: 'Total per hook (s)' })
+  ).toHaveValue(90)
+  await user.click(editor.getByRole('switch', { name: 'Custom timeouts' }))
+  expect(
+    editor.queryByRole('spinbutton', { name: 'Total per hook (s)' })
+  ).toBeNull()
+  await user.click(editor.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(put).toHaveBeenCalledOnce())
+  const saved = (put.mock.calls[0][1] as { instances: RequestPluginInstance[] })
+    .instances
+  expect(saved[0].timeouts).toBeUndefined()
+  expect(saved.slice(1)).toEqual(instances.slice(1))
+})
+
 test('scope and config values reach the saved list', async () => {
   const put = mockSave()
   const { user, dialog } = await openNewInstance()
@@ -368,6 +434,13 @@ test('scope and config values reach the saved list', async () => {
   expect(
     within(dialog).getByText('Refuses the request when it fails')
   ).toBeVisible()
+  await user.click(
+    within(dialog).getByRole('switch', { name: 'Custom timeouts' })
+  )
+  fireEvent.change(
+    within(dialog).getByRole('spinbutton', { name: 'Per HTTP request (s)' }),
+    { target: { value: '25' } }
+  )
   await user.click(within(dialog).getByRole('radio', { name: /Chosen groups/ }))
   await user.click(
     within(dialog).getByRole('combobox', { name: 'Select groups' })
@@ -401,6 +474,7 @@ test('scope and config values reach the saved list', async () => {
     global: false,
     groups: ['vip'],
     models: [],
+    timeouts: { single: 25, total: 30 },
     config: {
       message: 'Custom refusal',
       mode: 'reject',

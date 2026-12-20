@@ -1,5 +1,13 @@
 {
   "translation": {
+    "Global timeouts": "Общие тайм-ауты",
+    "Custom timeouts": "Свои тайм-ауты",
+    "Per HTTP request (s)": "На HTTP-запрос (с)",
+    "Total per hook (s)": "Всего на вызов (с)",
+    "Global defaults: {{single}} s per request, {{total}} s per hook.": "Общие настройки — {{single}} с на запрос, {{total}} с на вызов.",
+    "Each hook call has a separate time budget for all its HTTP requests.": "В каждом вызове хука суммируется время всех HTTP-запросов.",
+    "Applies to request processing instances without custom timeouts.": "Применяется к экземплярам обработки запросов без своих тайм-аутов.",
+    "Use whole seconds from 1 to 300. Total must be at least the single request timeout.": "Введите целое число секунд от 1 до 300. Общий лимит должен быть не меньше лимита одного запроса.",
     "360": "360",
     "1000": "1000",
     "10000": "10000",

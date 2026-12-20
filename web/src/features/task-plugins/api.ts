@@ -26,6 +26,7 @@ import type {
   RequestPluginDryRunRequest,
   RequestPluginDryRunResult,
   RequestPluginInstance,
+  RequestPluginTimeouts,
   TaskPluginDetail,
   TaskPluginListItem,
   TaskPluginPricingNotice,
@@ -215,6 +216,24 @@ export async function listRequestPluginOptions() {
     '/api/task_plugin_options'
   )
   return requireSuccess(response.data).filter((option) => option.transform)
+}
+
+export async function getRequestPluginTimeouts() {
+  const response = await api.get<ApiResponse<RequestPluginTimeouts>>(
+    '/api/request_plugin/timeouts'
+  )
+  return requireSuccess(response.data)
+}
+
+export async function saveRequestPluginTimeouts(
+  timeouts: RequestPluginTimeouts
+) {
+  const response = await api.put<ApiResponse<RequestPluginTimeouts>>(
+    '/api/request_plugin/timeouts',
+    timeouts,
+    mutationConfig
+  )
+  return requireSuccess(response.data)
 }
 
 export async function listRequestPluginInstances() {

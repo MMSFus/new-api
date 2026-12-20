@@ -143,7 +143,10 @@ export type RequestPluginScope = {
   channel_types: number[]
 }
 
+export type RequestPluginTimeouts = { single: number; total: number }
+
 export type RequestPluginInstance = {
+  timeouts?: RequestPluginTimeouts
   id: string
   name: string
   plugin: string
