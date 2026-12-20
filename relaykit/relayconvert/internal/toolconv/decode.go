@@ -98,7 +98,7 @@ func extractOpenAIChatRequest(request any, allowFlatCustom bool) (any, Set, erro
 				if name == "" {
 					return nil, Set{}, fmt.Errorf("tools[%d] custom tool requires a name", index)
 				}
-				responsesTool := make(map[string]any, len(custom)+2)
+				responsesTool := make(map[string]any, len(custom))
 				for key, value := range custom {
 					if key == "type" || key == "name" {
 						continue
@@ -106,7 +106,7 @@ func extractOpenAIChatRequest(request any, allowFlatCustom bool) (any, Set, erro
 					if key == "format" {
 						if formatMap, ok := value.(map[string]any); ok && strings.TrimSpace(kitutil.Interface2String(formatMap["type"])) == "grammar" {
 							if grammarMap, ok := formatMap["grammar"].(map[string]any); ok {
-								flattened := make(map[string]any, len(grammarMap)+1)
+								flattened := make(map[string]any, len(grammarMap))
 								maps.Copy(flattened, grammarMap)
 								flattened["type"] = "grammar"
 								responsesTool[key] = flattened

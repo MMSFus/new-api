@@ -63,7 +63,7 @@ func PluginReadChannels(ctx context.Context, groups []string, pinnedID int) ([]C
 	}
 	var abilities []Ability
 	err := db.Select("group", "model", "channel_id").
-		Where(map[string]any{"group": groups, "enabled": true}).
+		Where(commonGroupCol+" IN ? AND enabled = ?", groups, true).
 		Where("channel_id IN (?)", channels.Select("id")).Find(&abilities).Error
 	if err != nil {
 		return nil, nil, err
@@ -98,7 +98,7 @@ func IsModelConfiguredForGroups(groups []string, modelName string) (bool, error)
 		names = append(names, normalized)
 	}
 	var ability Ability
-	result := DB.Select("channel_id").Where(map[string]any{"group": groups, "model": names}).Limit(1).Find(&ability)
+	result := DB.Select("channel_id").Where(commonGroupCol+" IN ? AND model IN ?", groups, names).Limit(1).Find(&ability)
 	return result.RowsAffected > 0, result.Error
 }
 
