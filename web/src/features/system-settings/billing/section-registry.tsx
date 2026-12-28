@@ -88,6 +88,8 @@ const BILLING_SECTIONS = [
     titleKey: 'Currency & Display',
     build: (settings: BillingSettings) => (
       <PricingSection
+        pancakePricing={settings.PancakeTopupPricing}
+        productCurrency={settings.WaffoPancakeCurrency || 'USD'}
         defaultValues={{
           QuotaPerUnit: settings.QuotaPerUnit,
           USDExchangeRate: settings.USDExchangeRate,

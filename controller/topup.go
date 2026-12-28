@@ -124,6 +124,10 @@ func GetTopUpInfo(c *gin.Context) {
 		"discount":                operation_setting.GetPaymentSetting().AmountDiscount,
 		"topup_link":              common.TopUpLink,
 	}
+	if p, err := setting.CurrentPancakePricing(); err == nil && p.Enabled && enableWaffoPancake {
+		data["pancake_credit_symbol"] = operation_setting.GetGeneralSetting().CustomCurrencySymbol
+		data["pancake_rate_source"] = p.Source
+	}
 	common.ApiSuccess(c, data)
 }
 
@@ -623,7 +627,13 @@ func AdminCompleteTopUp(c *gin.Context) {
 	LockOrder(req.TradeNo)
 	defer UnlockOrder(req.TradeNo)
 
-	if err := model.ManualCompleteTopUp(req.TradeNo, c.ClientIP()); err != nil {
+	var err error
+	if strings.HasPrefix(req.TradeNo, model.PancakeMCTradePrefix) {
+		err = service.ReconcilePancakeTopUp(c.Request.Context(), req.TradeNo, nil)
+	} else {
+		err = model.ManualCompleteTopUp(req.TradeNo, c.ClientIP())
+	}
+	if err != nil {
 		common.ApiError(c, err)
 		return
 	}

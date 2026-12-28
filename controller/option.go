@@ -202,6 +202,18 @@ func UpdateOption(c *gin.Context) {
 		option.Value = fmt.Sprintf("%v", option.Value)
 	}
 	switch option.Key {
+	case setting.PancakePricingKey:
+		p, parseErr := setting.ParsePancakePricing(option.Value.(string))
+		if parseErr != nil {
+			common.ApiError(c, parseErr)
+			return
+		}
+		if p.Enabled {
+			if _, _, quoteErr := service.NewPancakeQuote(c.Request.Context(), p, 0, "default", int64(max(10, setting.WaffoPancakeMinTopUp))); quoteErr != nil {
+				common.ApiError(c, quoteErr)
+				return
+			}
+		}
 	case "QuotaForInviter", "QuotaForInvitee":
 		if isPositiveOptionValue(option.Value.(string)) && !operation_setting.IsPaymentComplianceConfirmed() {
 			common.ApiErrorT(c, "Payment, redemption, subscription, and invitation reward features are disabled. The administrator must confirm compliance terms before enabling them.")

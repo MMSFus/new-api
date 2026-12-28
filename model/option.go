@@ -130,6 +130,7 @@ func InitOptionMap() {
 	common.OptionMap["WaffoPancakePrivateKey"] = setting.WaffoPancakePrivateKey
 	common.OptionMap["WaffoPancakeReturnURL"] = setting.WaffoPancakeReturnURL
 	common.OptionMap["WaffoPancakeCurrency"] = setting.WaffoPancakeCurrency
+	common.OptionMap[setting.PancakePricingKey] = ""
 	common.OptionMap["WaffoPancakeUnitPrice"] = strconv.FormatFloat(setting.WaffoPancakeUnitPrice, 'f', -1, 64)
 	common.OptionMap["WaffoPancakeMinTopUp"] = strconv.Itoa(setting.WaffoPancakeMinTopUp)
 	common.OptionMap["WaffoPancakeStoreID"] = setting.WaffoPancakeStoreID
@@ -253,6 +254,31 @@ func SyncOptions(frequency int) {
 }
 
 func validateOptionValue(key string, value string) error {
+	if key == setting.PancakePricingKey {
+		p, err := setting.ParsePancakePricing(value)
+		if err != nil {
+			return err
+		}
+		return p.Validate(setting.GetWaffoPancakeCurrency())
+	}
+	if key == "QuotaPerUnit" || key == operation_setting.CustomCurrencyRateOptionKey || key == "WaffoPancakeCurrency" {
+		p, err := setting.CurrentPancakePricing()
+		if err != nil {
+			return err
+		}
+		if p.Enabled {
+			if key == "WaffoPancakeCurrency" {
+				return p.Validate(value)
+			}
+			current := common.QuotaPerUnit
+			if key == operation_setting.CustomCurrencyRateOptionKey {
+				current = operation_setting.GetGeneralSetting().CustomCurrencyExchangeRate
+			}
+			if v, e := strconv.ParseFloat(value, 64); e != nil || v != current {
+				return common.NewMessage("Disable site currency top-ups before changing the ledger ratio")
+			}
+		}
+	}
 	if key == legacyAccessTokenRetireAtKey {
 		return errLegacyRetireAtReadOnly
 	}
@@ -323,7 +349,7 @@ func validateOptionValue(key string, value string) error {
 }
 
 func UpdateOption(key string, value string) error {
-	if operation_setting.IsAmountOption(key) {
+	if key == setting.PancakePricingKey || operation_setting.IsAmountOption(key) {
 		return UpdateOptionsBulk(map[string]string{key: value})
 	}
 	if IsRequestPolicyOption(key) {

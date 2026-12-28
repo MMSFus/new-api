@@ -1,0 +1,161 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting"
+	"github.com/shopspring/decimal"
+	pancake "github.com/waffo-com/waffo-pancake-sdk-go"
+)
+
+// Query the merchant's payment records: order.completed alone doesn't include
+// the buyer-local currency. Failed attempts are not successful payments.
+const pancakePaymentQuery = `query Reconcile($external: String!) {
+ payments(filter: {orderMerchantExternalId: {eq: $external}}, limit: 100) {
+ id orderId orderMerchantExternalId status currency amount refundStatus
+ snapshotAmountDetails { currency subtotal listTotal discountAmount taxAmount total }
+ amountDetails { amount taxAmount refundedAmount settlementCurrency settlementAmount }
+ }
+}`
+
+type pancakePayment struct {
+	ID, OrderID, OrderMerchantExternalID, Status, Currency, Amount, RefundStatus string
+	SnapshotAmountDetails                                                        struct{ Currency, Subtotal, ListTotal, DiscountAmount, TaxAmount, Total string }
+	AmountDetails                                                                struct{ Amount, TaxAmount, RefundedAmount, SettlementCurrency, SettlementAmount string }
+}
+
+var moneyPattern = regexp.MustCompile(`^[0-9]{1,18}([.][0-9]{1,12})?$`)
+
+func paymentDecimal(s, code string) (decimal.Decimal, bool) {
+	if !moneyPattern.MatchString(s) {
+		return decimal.Zero, false
+	}
+	d, err := decimal.NewFromString(s)
+	return d, err == nil && d.Equal(d.Round(setting.WaffoPancakeCurrencyScale(code)))
+}
+
+// Only the order currency can establish whether the quoted price was paid.
+// Do not compare a buyer's local FX amount directly to the anchor face value.
+func verifyPancakePayment(q PancakeQuote, trade, orderID, paymentID string, rows []pancakePayment) (*model.VerifiedPancakePayment, error) {
+	mismatch := errors.New("payment reconciliation failed")
+	var paid *pancakePayment
+	for i := range rows {
+		row := &rows[i]
+		if row.OrderMerchantExternalID != trade || !strings.EqualFold(row.Status, "succeeded") {
+			continue
+		}
+		if paid != nil {
+			return nil, mismatch
+		}
+		paid = row
+	}
+	if paid == nil || paid.ID == "" || paid.OrderID == "" || (orderID != "" && paid.OrderID != orderID) || (paymentID != "" && paid.ID != paymentID) || paid.Currency != q.Currency {
+		return nil, mismatch
+	}
+	s, d := paid.SnapshotAmountDetails, paid.AmountDetails
+	if s.Currency != q.Currency {
+		return nil, mismatch
+	}
+	price, ok := paymentDecimal(q.Price, q.Currency)
+	if !ok || !price.IsPositive() {
+		return nil, mismatch
+	}
+	total, ok := paymentDecimal(s.Total, q.Currency)
+	if !ok || !total.IsPositive() {
+		return nil, mismatch
+	}
+	tax, ok := paymentDecimal(s.TaxAmount, q.Currency)
+	if !ok {
+		return nil, mismatch
+	}
+	if d.TaxAmount != "" {
+		actualTax, valid := paymentDecimal(d.TaxAmount, q.Currency)
+		if !valid || !actualTax.Equal(tax) {
+			return nil, mismatch
+		}
+	}
+	subtotal, ok := paymentDecimal(s.Subtotal, q.Currency)
+	if !ok || !subtotal.Add(tax).Equal(total) || (!price.Equal(subtotal) && !price.Equal(total)) {
+		return nil, mismatch
+	}
+	for _, v := range []string{s.ListTotal, paid.Amount, d.Amount} {
+		n, ok := paymentDecimal(v, q.Currency)
+		if !ok || !n.Equal(total) {
+			return nil, mismatch
+		}
+	}
+	for _, v := range []string{s.DiscountAmount, d.RefundedAmount} {
+		if v != "" {
+			n, ok := paymentDecimal(v, q.Currency)
+			if !ok || !n.IsZero() {
+				return nil, mismatch
+			}
+		}
+	}
+	if paid.RefundStatus != "" && !strings.EqualFold(paid.RefundStatus, "none") && !strings.EqualFold(paid.RefundStatus, "not_refunded") {
+		return nil, mismatch
+	}
+	if d.SettlementCurrency != "" || d.SettlementAmount != "" {
+		if setting.ValidateWaffoPancakeCurrency(d.SettlementCurrency) != nil {
+			return nil, mismatch
+		}
+		local, ok := paymentDecimal(d.SettlementAmount, d.SettlementCurrency)
+		if !ok || !local.IsPositive() || (d.SettlementCurrency == q.Currency && !local.Equal(total)) {
+			return nil, mismatch
+		}
+	}
+	return &model.VerifiedPancakePayment{ID: paid.ID, OrderID: paid.OrderID, Currency: q.Currency, Amount: q.Price, PaidAmount: paid.Amount, SettlementCurrency: d.SettlementCurrency, SettlementAmount: d.SettlementAmount}, nil
+}
+
+// ReconcilePancakeTopUp is shared by the webhook and manual retry. Network
+// failures leave the order pending. Only fulfillment holds a database lock.
+func ReconcilePancakeTopUp(ctx context.Context, trade string, event *WaffoPancakeWebhookData) error {
+	order := model.GetTopUpByTradeNo(trade)
+	if order == nil || order.PaymentProvider != model.PaymentProviderWaffoPancake {
+		return model.ErrTopUpNotFound
+	}
+	if order.Status == common.TopUpStatusSuccess {
+		return nil
+	}
+	var q PancakeQuote
+	if order.Status != common.TopUpStatusPending || common.UnmarshalJsonStr(order.PricingSnapshot, &q) != nil || q.Store == "" || q.Store != setting.WaffoPancakeStoreID || q.User != order.UserId || q.Currency != order.Currency || trade != model.PancakeMCTradePrefix+q.ID {
+		return model.ErrInvalidTopUpQuota
+	}
+	failed := common.NewMessage("Payment could not be verified. The order remains pending.")
+	client, err := newWaffoPancakeClient()
+	if err != nil {
+		return failed
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	result, err := pancake.GraphQLQuery[struct {
+		Payments []pancakePayment `json:"payments"`
+	}](ctx, client, pancake.GraphQLParams{Query: pancakePaymentQuery, Variables: map[string]any{"external": trade}})
+	if err != nil || result == nil || len(result.Errors) > 0 || len(result.Data.Payments) >= 100 {
+		return failed
+	}
+	var orderID, paymentID string
+	if event != nil {
+		orderID, paymentID = event.OrderID, event.PaymentID
+	}
+	verified, err := verifyPancakePayment(q, trade, orderID, paymentID, result.Data.Payments)
+	if err != nil {
+		return failed
+	}
+	if event != nil {
+		// order.completed may report the item price or a tax-inclusive total.
+		reported, valid := paymentDecimal(event.Amount, q.Currency)
+		total, _ := paymentDecimal(verified.PaidAmount, q.Currency)
+		item, _ := paymentDecimal(q.Price, q.Currency)
+		if !valid || event.Currency != q.Currency || event.OrderID == "" || (!reported.Equal(total) && !reported.Equal(item)) {
+			return failed
+		}
+	}
+	return model.CompletePancakePayment(trade, verified)
+}

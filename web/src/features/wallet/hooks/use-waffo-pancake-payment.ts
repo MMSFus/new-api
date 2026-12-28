@@ -75,12 +75,14 @@ export function useWaffoPancakePayment() {
   const [processing, setProcessing] = useState(false)
 
   const processWaffoPancakePayment = useCallback(
-    async (topupAmount: number) => {
+    async (topupAmount: number, quote?: string) => {
       setProcessing(true)
 
       try {
         const response = await requestWaffoPancakePayment({
-          amount: Math.floor(topupAmount),
+          amount: topupAmount,
+          quote,
+          unit: quote ? 'CUSTOM' : undefined,
         })
 
         if (isApiSuccess(response)) {

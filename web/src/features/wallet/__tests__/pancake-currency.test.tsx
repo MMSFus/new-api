@@ -55,12 +55,18 @@ beforeEach(async () => {
   })
 })
 
-function renderCard(paymentAmount: number, paymentCurrency?: string) {
+function renderCard(
+  paymentAmount: number,
+  paymentCurrency?: string,
+  symbol?: string
+) {
   render(
     <I18nextProvider i18n={i18n}>
       <RechargeFormCard
-        topupInfo={topupInfo}
-        presetAmounts={[]}
+        topupInfo={{ ...topupInfo, pancake_credit_symbol: symbol }}
+        usdExchangeRate={symbol ? 6.65 : 1}
+        presetAmounts={[{ value: 10 }]}
+        priceRatio={9999}
         selectedPreset={null}
         topupAmount={10}
         paymentAmount={paymentAmount}
@@ -82,6 +88,20 @@ function renderCard(paymentAmount: number, paymentCurrency?: string) {
 }
 
 describe('Waffo Pancake settlement currency on the wallet page', () => {
+  it('keeps the selected MC amount independent of the old USD ratio', () => {
+    renderCard(1.49, 'USD', 'MC')
+    expect(
+      screen.getByRole('button', { name: /^MC 10/ })
+    ).not.toHaveTextContent(/66[.]5|99,?990/)
+  })
+
+  it('never shows the Epay estimate for a Pancake preset', () => {
+    renderCard(1.49, 'USD')
+    expect(screen.getByRole('button', { name: /^10/ })).not.toHaveTextContent(
+      /99,?990/
+    )
+  })
+
   it('uses the configured Pancake currency only for the Pancake payment type', () => {
     expect(
       getPaymentSettlementCurrency(PAYMENT_TYPES.WAFFO_PANCAKE, topupInfo)

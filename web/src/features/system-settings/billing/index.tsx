@@ -114,6 +114,7 @@ const defaultBillingSettings: BillingSettings = {
   WaffoPancakePrivateKey: '',
   WaffoPancakeReturnURL: '',
   WaffoPancakeCurrency: 'USD',
+  PancakeTopupPricing: '',
   WaffoPancakeStoreID: '',
   WaffoPancakeProductID: '',
   'checkin_setting.enabled': false,

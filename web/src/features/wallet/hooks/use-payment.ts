@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import i18next from 'i18next'
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useRef, useEffect } from 'react'
 import { toast } from 'sonner'
 
 import { handleServerError } from '@/lib/handle-server-error'
@@ -81,30 +81,71 @@ export async function requestPaymentAmount(
   return Number.parseFloat(response.data)
 }
 
-export function usePayment() {
+export function usePayment(siteSymbol?: string) {
+  const sequence = useRef(0)
+  const [quote, setQuote] = useState<AmountResponse>()
   const [amount, setAmount] = useState<number>(0)
   const [calculating, setCalculating] = useState(false)
   const [processing, setProcessing] = useState(false)
 
+  useEffect(() => {
+    if (!quote?.expires_at) return
+    const timer = window.setTimeout(
+      () => {
+        setAmount(0)
+      },
+      Math.max(0, quote.expires_at * 1000 - Date.now())
+    )
+    return () => window.clearTimeout(timer)
+  }, [quote])
+
   // Calculate payment amount
   const calculatePaymentAmount = useCallback(
     async (topupAmount: number, paymentType: string) => {
+      const current = ++sequence.current
+      setQuote(undefined)
+      setAmount(0)
+      setCalculating(true)
       try {
-        setCalculating(true)
-        const calculatedAmount = await requestPaymentAmount(
-          topupAmount,
-          paymentType
-        )
-        setAmount(calculatedAmount)
-        return calculatedAmount
+        if (!Number.isSafeInteger(topupAmount) || topupAmount <= 0) return 0
+        let value: number
+        if (isWaffoPancakePayment(paymentType)) {
+          const result = await calculateWaffoPancakeAmount({
+            amount: topupAmount,
+            unit: siteSymbol ? 'CUSTOM' : undefined,
+          })
+          if (
+            current !== sequence.current ||
+            !isApiSuccess(result) ||
+            (siteSymbol &&
+              (!result.quote ||
+                result.symbol !== siteSymbol ||
+                !result.expires_at ||
+                result.expires_at * 1000 <= Date.now()))
+          ) {
+            return 0
+          }
+          value = Number(result.data)
+          setQuote(result)
+        } else {
+          value = await requestPaymentAmount(topupAmount, paymentType)
+        }
+        if (
+          current !== sequence.current ||
+          !Number.isFinite(value) ||
+          value <= 0
+        ) {
+          return 0
+        }
+        setAmount(value)
+        return value
       } catch {
-        setAmount(0)
         return 0
       } finally {
-        setCalculating(false)
+        if (current === sequence.current) setCalculating(false)
       }
     },
-    []
+    [siteSymbol]
   )
 
   // Process payment
@@ -160,6 +201,7 @@ export function usePayment() {
   )
 
   return {
+    quote,
     amount,
     calculating,
     processing,

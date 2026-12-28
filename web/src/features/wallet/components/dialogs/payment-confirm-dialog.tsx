@@ -35,9 +35,10 @@ import { formatLocalCurrencyAmount } from '@/lib/currency'
 
 import { DEFAULT_DISCOUNT_RATE } from '../../constants'
 import { formatPaymentAmount, getPaymentIcon } from '../../lib'
-import type { PaymentMethod } from '../../types'
+import type { AmountResponse, PaymentMethod } from '../../types'
 
 interface PaymentConfirmDialogProps {
+  quote?: AmountResponse
   open: boolean
   onOpenChange: (open: boolean) => void
   onConfirm: () => void
@@ -53,12 +54,13 @@ interface PaymentConfirmDialogProps {
 }
 
 export function PaymentConfirmDialog({
+  quote,
   open,
   onOpenChange,
   onConfirm,
   topupAmount,
   paymentAmount,
-  paymentCurrency,
+  paymentCurrency: configuredCurrency,
   paymentMethod,
   calculating,
   processing,
@@ -67,6 +69,7 @@ export function PaymentConfirmDialog({
 }: PaymentConfirmDialogProps) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const paymentCurrency = quote?.currency || configuredCurrency
   const hasDiscount = discountRate > 0 && discountRate < 1 && paymentAmount > 0
   const originalAmount = hasDiscount ? paymentAmount / discountRate : 0
   const discountAmount = hasDiscount ? originalAmount - paymentAmount : 0
@@ -89,11 +92,13 @@ export function PaymentConfirmDialog({
               {t('Topup Amount')}
             </span>
             <span className='text-lg font-semibold'>
-              {formatLocalCurrencyAmount(topupAmount * usdExchangeRate, {
-                digitsLarge: 2,
-                digitsSmall: 2,
-                abbreviate: false,
-              })}
+              {quote?.symbol
+                ? `${quote.symbol} ${topupAmount}`
+                : formatLocalCurrencyAmount(topupAmount * usdExchangeRate, {
+                    digitsLarge: 2,
+                    digitsSmall: 2,
+                    abbreviate: false,
+                  })}
             </span>
           </div>
 
@@ -121,6 +126,34 @@ export function PaymentConfirmDialog({
             )}
           </div>
 
+          {quote?.quote && (
+            <div className='text-muted-foreground space-y-1 text-sm'>
+              <p>
+                {paymentAmount <= 0
+                  ? t('Quote changed or expired. Please request a new quote.')
+                  : t('Final local charge and taxes are shown at checkout.')}
+              </p>
+              {quote.rate_time ? (
+                <a
+                  className='underline'
+                  href='https://www.exchangerate-api.com/'
+                  target='_blank'
+                  rel='noreferrer'
+                >
+                  Rates by ExchangeRate-API
+                </a>
+              ) : null}
+              {quote.expires_at && (
+                <p>
+                  {t('Quote expires at {{time}}', {
+                    time: new Date(quote.expires_at * 1000).toLocaleTimeString(
+                      locale
+                    ),
+                  })}
+                </p>
+              )}
+            </div>
+          )}
           {hasDiscount && !calculating && (
             <div className='bg-muted/50 rounded-lg p-3'>
               <div className='flex items-center justify-between text-sm'>
@@ -154,7 +187,10 @@ export function PaymentConfirmDialog({
           <AlertDialogCancel disabled={processing}>
             {t('Cancel')}
           </AlertDialogCancel>
-          <AlertDialogAction onClick={onConfirm} disabled={processing}>
+          <AlertDialogAction
+            onClick={onConfirm}
+            disabled={processing || calculating || paymentAmount <= 0}
+          >
             {processing && <Loader2 className='mr-2 h-4 w-4 animate-spin' />}
             {t('Confirm Payment')}
           </AlertDialogAction>
