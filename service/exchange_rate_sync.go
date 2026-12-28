@@ -65,42 +65,55 @@ func (s *OpenERAPISource) Name() string {
 	return exchangeRateOpenERAPISource
 }
 
-func (s *OpenERAPISource) FetchUSDToCNY(ctx context.Context) (float64, error) {
+type erRates struct {
+	Result  string             `json:"result"`
+	Base    string             `json:"base_code"`
+	Updated int64              `json:"time_last_update_unix"`
+	Next    int64              `json:"time_next_update_unix"`
+	Rates   map[string]float64 `json:"rates"`
+}
+
+func (s *OpenERAPISource) fetchRates(ctx context.Context) (*erRates, error) {
 	client := s.Client
 	if client == nil {
 		client = GetHttpClient()
 	}
 	if client == nil {
-		return 0, errors.New("http client is not initialized")
+		return nil, errors.New("http client is not initialized")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.URL, nil)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("unexpected status %d", resp.StatusCode)
+		return nil, fmt.Errorf("unexpected status %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, exchangeRateMaxResponseBytes+1))
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	if len(body) > exchangeRateMaxResponseBytes {
-		return 0, fmt.Errorf("%w: response body exceeds %d bytes", errExchangeRateInvalidResponse, exchangeRateMaxResponseBytes)
+		return nil, fmt.Errorf("%w: response body exceeds %d bytes", errExchangeRateInvalidResponse, exchangeRateMaxResponseBytes)
 	}
-	var payload struct {
-		Result string             `json:"result"`
-		Rates  map[string]float64 `json:"rates"`
-	}
+	var payload erRates
 	if err := common.Unmarshal(body, &payload); err != nil {
-		return 0, fmt.Errorf("%w: %v", errExchangeRateInvalidResponse, err)
+		return nil, fmt.Errorf("%w: %v", errExchangeRateInvalidResponse, err)
 	}
 	if payload.Result != "success" {
-		return 0, fmt.Errorf("%w: result=%q", errExchangeRateInvalidResponse, payload.Result)
+		return nil, fmt.Errorf("%w: result=%q", errExchangeRateInvalidResponse, payload.Result)
+	}
+	return &payload, nil
+}
+
+func (s *OpenERAPISource) FetchUSDToCNY(ctx context.Context) (float64, error) {
+	payload, err := s.fetchRates(ctx)
+	if err != nil {
+		return 0, err
 	}
 	rate, ok := payload.Rates["CNY"]
 	if !ok {

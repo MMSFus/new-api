@@ -17,10 +17,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
+import { useMutation } from '@tanstack/react-query'
 import type { Resolver } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
 
+import { Button } from '@/components/ui/button'
 import {
   Form,
   FormControl,
@@ -40,6 +42,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { api } from '@/lib/api'
+import { requireServerSuccess } from '@/lib/server-error-message'
 import { DEFAULT_CURRENCY_CONFIG } from '@/stores/system-config-store'
 
 import { FormDirtyIndicator } from '../components/form-dirty-indicator'
@@ -63,9 +67,38 @@ import {
 const MIN_SYNC_INTERVAL_HOURS = 1
 const MAX_SYNC_INTERVAL_HOURS = 168
 
+const sitePricing = z.object({
+  enabled: z.boolean(),
+  anchor: z.string().regex(/^[A-Z]{3}$/),
+  face: z.coerce.number().positive(),
+  source: z.enum(['er', 'waffo']),
+})
+function parseSitePricing(raw?: string) {
+  if (raw) {
+    try {
+      return sitePricing.parse(JSON.parse(raw))
+    } catch {
+      return undefined
+    }
+  }
+  return { enabled: false, anchor: 'CNY', face: 1, source: 'er' as const }
+}
+
+type PreviewRow = {
+  amount: number
+  symbol: string
+  price: string
+  currency: string
+  quota: number
+  updated: number
+  expires: number
+  source: string
+}
+
 const createPricingSchema = (t: (key: string) => string) =>
   z
     .object({
+      pancake: sitePricing.optional(),
       QuotaPerUnit: z.coerce.number().min(0, t('Value must be at least 0')),
       USDExchangeRate: z.coerce
         .number()
@@ -120,17 +153,30 @@ const createPricingSchema = (t: (key: string) => string) =>
 type PricingFormValues = z.infer<ReturnType<typeof createPricingSchema>>
 
 type PricingSectionProps = {
+  pancakePricing?: string
+  productCurrency?: string
   defaultValues: PricingFormValues
   exchangeRateSyncStatus: ExchangeRateSyncStatusValue
 }
 
 export function PricingSection({
   defaultValues,
+  pancakePricing,
+  productCurrency = 'USD',
   exchangeRateSyncStatus,
 }: PricingSectionProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
 
+  const preview = useMutation({
+    mutationFn: async (draft: z.infer<typeof sitePricing>) => {
+      const result = await api.post<{ success: boolean; data: PreviewRow[] }>(
+        '/api/option/pancake/preview',
+        draft
+      )
+      return requireServerSuccess(result.data).data
+    },
+  })
   const pricingSchema = createPricingSchema(t)
 
   const { form, handleSubmit, handleReset, isDirty, isSubmitting } =
@@ -140,9 +186,13 @@ export function PricingSection({
         unknown,
         PricingFormValues
       >,
-      defaultValues,
-      onSubmit: async (_data, changedFields) => {
+      defaultValues: {
+        ...defaultValues,
+        pancake: parseSitePricing(pancakePricing),
+      },
+      onSubmit: async (data, changedFields) => {
         for (const [key, value] of Object.entries(changedFields)) {
+          if (key.startsWith('pancake.')) continue
           if (value === undefined || value === null) continue
           if (typeof value === 'object') continue
 
@@ -159,8 +209,19 @@ export function PricingSection({
             value: serialized,
           })
         }
+        if (
+          data.pancake &&
+          Object.keys(changedFields).some((key) => key.startsWith('pancake.'))
+        ) {
+          await updateOption.mutateAsync({
+            key: 'PancakeTopupPricing',
+            value: JSON.stringify(data.pancake),
+          })
+        }
       },
     })
+  const pricing = form.watch('pancake')
+  const symbol = form.watch('general_setting.custom_currency_symbol')
 
   const displayType = form.watch('general_setting.quota_display_type') ?? 'USD'
   const displayInCurrencyEnabled = form.watch('DisplayInCurrencyEnabled')
@@ -204,7 +265,7 @@ export function PricingSection({
                       />
                     </FormControl>
                     <FormDescription>
-                      {t('Number of tokens per unit quota')}
+                      {t('Ledger quota per base unit')}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
@@ -276,7 +337,7 @@ export function PricingSection({
                     </FormControl>
                     <FormDescription>
                       {t(
-                        'Real exchange rate between USD and your payment gateway currency'
+                        'CNY per USD for legacy pricing. Pancake site currency top-ups use a separate quote.'
                       )}
                     </FormDescription>
                     <FormMessage />
@@ -380,7 +441,11 @@ export function PricingSection({
                   name='general_setting.custom_currency_exchange_rate'
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{t('Units per USD')}</FormLabel>
+                      <FormLabel>
+                        {pricing?.enabled
+                          ? t('Site units per ledger unit')
+                          : t('Units per USD')}
+                      </FormLabel>
                       <FormControl>
                         <Input
                           type='number'
@@ -396,11 +461,14 @@ export function PricingSection({
                           name={field.name}
                           onBlur={field.onBlur}
                           ref={field.ref}
+                          disabled={pricing?.enabled}
                           placeholder={t('e.g. 8 means 1 USD = 8 units')}
                         />
                       </FormControl>
                       <FormDescription>
-                        {t('Conversion rate from USD to your custom currency')}
+                        {t(
+                          'Changing this ratio changes the displayed value of all existing balances.'
+                        )}
                       </FormDescription>
                       <FormMessage />
                     </FormItem>
@@ -409,6 +477,178 @@ export function PricingSection({
               </div>
             )}
 
+            {pricing ? (
+              <div className='space-y-4'>
+                <FormField
+                  control={form.control}
+                  name='pancake.enabled'
+                  render={({ field }) => (
+                    <SettingsSwitchItem>
+                      <SettingsSwitchContent>
+                        <FormLabel>
+                          {t('Pancake site currency top-ups')}
+                        </FormLabel>
+                        <FormDescription>
+                          {t(
+                            'The face value sets the purchase price. Exchange rates do not change credited units.'
+                          )}
+                        </FormDescription>
+                      </SettingsSwitchContent>
+                      <FormControl>
+                        <Switch
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                        />
+                      </FormControl>
+                    </SettingsSwitchItem>
+                  )}
+                />
+                {pricing.enabled && (
+                  <>
+                    <div className='grid gap-4 sm:grid-cols-3'>
+                      <FormField
+                        control={form.control}
+                        name='pancake.anchor'
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>{t('Anchor currency')}</FormLabel>
+                            <FormControl>
+                              <Input
+                                {...field}
+                                maxLength={3}
+                                onChange={(event) =>
+                                  field.onChange(
+                                    event.target.value.toUpperCase()
+                                  )
+                                }
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                      <FormField
+                        control={form.control}
+                        name='pancake.face'
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>{t('Anchor value per unit')}</FormLabel>
+                            <FormControl>
+                              <Input
+                                type='number'
+                                step='any'
+                                {...safeNumberFieldProps(field)}
+                              />
+                            </FormControl>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                      <FormField
+                        control={form.control}
+                        name='pancake.source'
+                        render={({ field }) => (
+                          <FormItem>
+                            <FormLabel>{t('Top-up exchange source')}</FormLabel>
+                            <Select
+                              items={[
+                                { value: 'er', label: 'ER' },
+                                { value: 'waffo', label: 'Waffo' },
+                              ]}
+                              value={field.value}
+                              onValueChange={field.onChange}
+                            >
+                              <FormControl>
+                                <SelectTrigger>
+                                  <SelectValue />
+                                </SelectTrigger>
+                              </FormControl>
+                              <SelectContent>
+                                <SelectGroup>
+                                  <SelectItem value='er'>ER</SelectItem>
+                                  <SelectItem
+                                    disabled={
+                                      pricing.anchor !== productCurrency
+                                    }
+                                    value='waffo'
+                                  >
+                                    Waffo
+                                  </SelectItem>
+                                </SelectGroup>
+                              </SelectContent>
+                            </Select>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                    </div>
+                    <p className='text-sm'>
+                      1 {symbol} = {pricing.face} {pricing.anchor} ·{' '}
+                      {t('Product currency')} {productCurrency}
+                    </p>
+                    <p className='text-muted-foreground text-sm'>
+                      {t(
+                        'Waffo requires the product currency to match the anchor currency'
+                      )}{' '}
+                      ·{' '}
+                      <a
+                        className='underline'
+                        href='https://www.exchangerate-api.com/'
+                        target='_blank'
+                        rel='noreferrer'
+                      >
+                        ExchangeRate-API
+                      </a>
+                    </p>
+                    <Button
+                      type='button'
+                      variant='outline'
+                      disabled={preview.isPending}
+                      onClick={() => preview.mutate({ ...pricing })}
+                    >
+                      {t('Preview prices')}
+                    </Button>
+                    {JSON.stringify(preview.variables) ===
+                      JSON.stringify(pricing) && (
+                      <>
+                        {preview.isError && (
+                          <p role='alert'>{t('Quote unavailable')}</p>
+                        )}
+                        {preview.data?.length ? (
+                          <div className='space-y-1 text-sm'>
+                            <p>
+                              {t('Default group')} · {preview.data[0].source}{' '}
+                              {preview.data[0].updated
+                                ? new Date(
+                                    preview.data[0].updated * 1000
+                                  ).toLocaleString()
+                                : null}
+                            </p>
+                            {preview.data.map((row) => (
+                              <p key={row.amount}>
+                                {row.amount} {row.symbol} · {row.quota} quota ·{' '}
+                                {row.price} {row.currency}
+                              </p>
+                            ))}
+                            {preview.data[0].expires && (
+                              <p>
+                                {t('Quote expires at {{time}}', {
+                                  time: new Date(
+                                    preview.data[0].expires * 1000
+                                  ).toLocaleTimeString(),
+                                })}
+                              </p>
+                            )}
+                          </div>
+                        ) : null}
+                      </>
+                    )}
+                  </>
+                )}
+              </div>
+            ) : (
+              <p role='alert'>{t('Invalid parameters')}</p>
+            )}
             {showDisplayInCurrencyOption && (
               <FormField
                 control={form.control}

@@ -195,3 +195,51 @@ test('a successful last sync shows the synced badge', async () => {
   })
   expect(screen.getByText('Synced')).toBeInTheDocument()
 })
+
+test('site top-ups publish the anchor and the selected rate source together', async () => {
+  const user = userEvent.setup()
+  await renderPricing()
+  await user.click(
+    screen.getByRole('switch', { name: 'Pancake site currency top-ups' })
+  )
+  expect(
+    screen.getByRole('spinbutton', { name: 'Anchor value per unit' })
+  ).toHaveValue(1)
+  await user.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() =>
+    expect(api.put).toHaveBeenCalledWith('/api/option/', {
+      key: 'PancakeTopupPricing',
+      value: JSON.stringify({
+        enabled: true,
+        anchor: 'CNY',
+        face: 1,
+        source: 'er',
+      }),
+    })
+  )
+})
+
+test('previewing a draft does not publish it', async () => {
+  const user = userEvent.setup()
+  await renderPricing()
+  vi.mocked(api.post).mockResolvedValueOnce({
+    data: {
+      success: true,
+      data: [
+        {
+          amount: 10,
+          symbol: 'MC',
+          price: '1.49',
+          currency: 'USD',
+          quota: 751880,
+        },
+      ],
+    },
+  })
+  await user.click(
+    screen.getByRole('switch', { name: 'Pancake site currency top-ups' })
+  )
+  await user.click(screen.getByRole('button', { name: 'Preview prices' }))
+  expect(await screen.findByText(/1.49 USD/)).toBeInTheDocument()
+  expect(api.put).not.toHaveBeenCalled()
+})

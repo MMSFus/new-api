@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -11,18 +12,33 @@ import (
 	"gorm.io/gorm"
 )
 
+const PancakeMCTradePrefix = "WAFFO_PANCAKE-MC-"
+
+// VerifiedPancakePayment contains only normalized fields from merchant reconciliation.
+type VerifiedPancakePayment struct {
+	ID, OrderID, Currency, Amount, PaidAmount, SettlementCurrency, SettlementAmount string
+}
+
 type TopUp struct {
-	Id              int     `json:"id"`
-	UserId          int     `json:"user_id" gorm:"index"`
-	Amount          int64   `json:"amount"`
-	Money           float64 `json:"money"`
-	Currency        string  `json:"currency,omitempty" gorm:"type:varchar(16)"`
-	TradeNo         string  `json:"trade_no" gorm:"unique;type:varchar(255);index"`
-	PaymentMethod   string  `json:"payment_method" gorm:"type:varchar(50)"`
-	PaymentProvider string  `json:"payment_provider" gorm:"type:varchar(50);default:''"`
-	CreateTime      int64   `json:"create_time"`
-	CompleteTime    int64   `json:"complete_time"`
-	Status          string  `json:"status"`
+	PricingSnapshot    string  `json:"-" gorm:"type:text"`
+	CreditQuota        int     `json:"credit_quota,omitempty"`
+	CreditSymbol       string  `json:"credit_symbol,omitempty" gorm:"type:varchar(64)"`
+	ProviderPaymentID  string  `json:"-" gorm:"type:varchar(128)"`
+	ProviderOrderID    string  `json:"-" gorm:"type:varchar(128)"`
+	PaidAmount         string  `json:"paid_amount,omitempty" gorm:"type:varchar(64)"`
+	SettlementCurrency string  `json:"settlement_currency,omitempty" gorm:"type:varchar(16)"`
+	SettlementAmount   string  `json:"settlement_amount,omitempty" gorm:"type:varchar(64)"`
+	Id                 int     `json:"id"`
+	UserId             int     `json:"user_id" gorm:"index"`
+	Amount             int64   `json:"amount"`
+	Money              float64 `json:"money"`
+	Currency           string  `json:"currency,omitempty" gorm:"type:varchar(16)"`
+	TradeNo            string  `json:"trade_no" gorm:"unique;type:varchar(255);index"`
+	PaymentMethod      string  `json:"payment_method" gorm:"type:varchar(50)"`
+	PaymentProvider    string  `json:"payment_provider" gorm:"type:varchar(50);default:''"`
+	CreateTime         int64   `json:"create_time"`
+	CompleteTime       int64   `json:"complete_time"`
+	Status             string  `json:"status"`
 }
 
 const (
@@ -461,11 +477,17 @@ func ManualCompleteTopUp(tradeNo string, callerIp string) error {
 			return common.NewMessage("Order is not pending payment and cannot be completed")
 		}
 
+		// Site currency orders must pass merchant reconciliation, including admin retries.
+		if strings.HasPrefix(topUp.TradeNo, PancakeMCTradePrefix) || topUp.PricingSnapshot != "" {
+			return ErrInvalidTopUpQuota
+		}
 		// 计算应充值额度：
 		// - Stripe 订单：Money 代表经分组倍率换算后的美元数量，直接 * QuotaPerUnit
 		// - 其他订单（如易支付）：Amount 为美元数量，* QuotaPerUnit
 		var quotaErr error
-		if topUp.PaymentProvider == PaymentProviderStripe {
+		if topUp.PaymentProvider == PaymentProviderCreem {
+			quotaToAdd, quotaErr = common.WalletQuotaFromDecimalStrict(decimal.NewFromInt(topUp.Amount))
+		} else if topUp.PaymentProvider == PaymentProviderStripe {
 			quotaToAdd, quotaErr = common.WalletQuotaFromDecimalStrict(
 				decimal.NewFromFloat(topUp.Money).Mul(decimal.NewFromFloat(common.QuotaPerUnit)),
 			)
@@ -637,7 +659,13 @@ func RechargeWaffo(tradeNo string, callerIp string) (err error) {
 	return nil
 }
 
-func RechargeWaffoPancake(tradeNo string) (err error) {
+func RechargeWaffoPancake(tradeNo string) error {
+	return CompletePancakePayment(tradeNo, nil)
+}
+
+// CompletePancakePayment locks the order before consuming its frozen quota. A
+// missing snapshot on a versioned trade must never invoke the legacy multiplier.
+func CompletePancakePayment(tradeNo string, payment *VerifiedPancakePayment) (err error) {
 	if tradeNo == "" {
 		return errors.New("payment order number not provided")
 	}
@@ -668,9 +696,32 @@ func RechargeWaffoPancake(tradeNo string) (err error) {
 			return errors.New("invalid top-up order status")
 		}
 
-		quotaToAdd, err = common.WalletQuotaFromDecimalStrict(
-			decimal.NewFromInt(topUp.Amount).Mul(decimal.NewFromFloat(common.QuotaPerUnit)),
-		)
+		if strings.HasPrefix(tradeNo, PancakeMCTradePrefix) || topUp.PricingSnapshot != "" {
+			if payment == nil || payment.ID == "" || payment.OrderID == "" || topUp.PricingSnapshot == "" || topUp.Currency != payment.Currency {
+				return ErrInvalidTopUpQuota
+			}
+			var snap struct {
+				Quota    int
+				Price    string
+				Currency string
+				User     int
+				Amount   int64
+				ID       string
+			}
+			if common.UnmarshalJsonStr(topUp.PricingSnapshot, &snap) != nil || snap.ID == "" || tradeNo != PancakeMCTradePrefix+snap.ID || snap.Quota != topUp.CreditQuota || snap.User != topUp.UserId || snap.Amount != topUp.Amount || snap.Currency != topUp.Currency || snap.Price != payment.Amount {
+				return ErrInvalidTopUpQuota
+			}
+			quotaToAdd = topUp.CreditQuota
+			topUp.PaidAmount = payment.PaidAmount
+			topUp.ProviderPaymentID = payment.ID
+			topUp.ProviderOrderID = payment.OrderID
+			topUp.SettlementCurrency = payment.SettlementCurrency
+			topUp.SettlementAmount = payment.SettlementAmount
+		} else {
+			quotaToAdd, err = common.WalletQuotaFromDecimalStrict(
+				decimal.NewFromInt(topUp.Amount).Mul(decimal.NewFromFloat(common.QuotaPerUnit)),
+			)
+		}
 		if err != nil || quotaToAdd <= 0 {
 			return ErrInvalidTopUpQuota
 		}

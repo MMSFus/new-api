@@ -45,7 +45,10 @@ import {
 } from '@/components/ui/select'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
-import { formatCurrencyFromUSD } from '@/lib/currency'
+import {
+  formatCurrencyFromUSD,
+  formatSettlementCurrencyAmount,
+} from '@/lib/currency'
 import { formatNumber } from '@/lib/format'
 
 import { useBillingHistory } from '../../hooks/use-billing-history'
@@ -248,11 +251,15 @@ export function BillingHistoryDialog({
                             {t('Amount')}
                           </Label>
                           <div className='text-sm font-semibold'>
-                            {formatCurrencyFromUSD(record.amount, {
-                              digitsLarge: 2,
-                              digitsSmall: 2,
-                              abbreviate: false,
-                            })}
+                            {record.credit_symbol
+                              ? `${record.credit_symbol} ${formatNumber(
+                                  record.amount
+                                )}`
+                              : formatCurrencyFromUSD(record.amount, {
+                                  digitsLarge: 2,
+                                  digitsSmall: 2,
+                                  abbreviate: false,
+                                })}
                           </div>
                         </div>
                         <div className='space-y-1'>
@@ -260,7 +267,22 @@ export function BillingHistoryDialog({
                             {t('Payment')}
                           </Label>
                           <div className='text-sm font-semibold text-red-600'>
-                            {formatNumber(record.money)}
+                            {record.currency
+                              ? formatSettlementCurrencyAmount(
+                                  Number(record.paid_amount ?? record.money),
+                                  record.currency
+                                )
+                              : formatNumber(record.money)}
+                            {record.settlement_currency &&
+                              record.settlement_amount && (
+                                <div className='text-muted-foreground text-xs'>
+                                  {t('Local charge')}{' '}
+                                  {formatSettlementCurrencyAmount(
+                                    Number(record.settlement_amount),
+                                    record.settlement_currency
+                                  )}
+                                </div>
+                              )}
                           </div>
                         </div>
                       </div>

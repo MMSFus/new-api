@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Gift, ExternalLink, Loader2, Receipt, WalletCards } from 'lucide-react'
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -47,6 +47,7 @@ import {
   calculatePresetPricing,
 } from '../lib'
 import type {
+  AmountResponse,
   PaymentMethod,
   PresetAmount,
   TopupInfo,
@@ -56,6 +57,7 @@ import type {
 import { CreemProductsSection } from './creem-products-section'
 
 interface RechargeFormCardProps {
+  quote?: AmountResponse
   topupInfo: TopupInfo | null
   presetAmounts: PresetAmount[]
   selectedPreset: number | null
@@ -88,6 +90,7 @@ interface RechargeFormCardProps {
 }
 
 export function RechargeFormCard({
+  quote,
   topupInfo,
   presetAmounts,
   selectedPreset,
@@ -118,21 +121,23 @@ export function RechargeFormCard({
   enableWaffoPancakeTopup,
 }: RechargeFormCardProps) {
   const { t, i18n } = useTranslation()
-  const [localAmount, setLocalAmount] = useState(topupAmount.toString())
-
-  useEffect(() => {
-    // Empty string must survive, otherwise the field can never be cleared
-    setLocalAmount((prev) =>
-      prev === '' && topupAmount === 0 ? prev : topupAmount.toString()
-    )
-  }, [topupAmount])
+  const siteSymbol = paymentCurrency
+    ? topupInfo?.pancake_credit_symbol
+    : undefined
+  const showEpayEstimate =
+    !!topupInfo?.enable_online_topup &&
+    !enableWaffoPancakeTopup &&
+    !enableWaffoTopup &&
+    !topupInfo.enable_stripe_topup
+  const [draft, setLocalAmount] = useState('')
+  const localAmount = topupAmount > 0 ? String(topupAmount) : draft
 
   const handleAmountChange = (value: string) => {
     setLocalAmount(value)
-    const numValue = Number.parseInt(value) || 0
-    if (numValue >= 0) {
-      onTopupAmountChange(numValue)
-    }
+    const numValue = Number(value)
+    onTopupAmountChange(
+      Number.isSafeInteger(numValue) && numValue > 0 ? numValue : 0
+    )
   }
 
   const hasConfigurableTopup =
@@ -262,7 +267,9 @@ export function RechargeFormCard({
                         >
                           <div className='flex w-full items-center justify-between'>
                             <div className='text-base font-semibold sm:text-lg'>
-                              {formatNumber(displayValue)}
+                              {siteSymbol
+                                ? `${siteSymbol} ${formatNumber(preset.value)}`
+                                : formatNumber(displayValue)}
                             </div>
                             {hasDiscount && (
                               <div className='text-xs font-medium text-green-600'>
@@ -270,25 +277,29 @@ export function RechargeFormCard({
                               </div>
                             )}
                           </div>
-                          <div className='text-muted-foreground mt-1.5 w-full text-xs sm:mt-2'>
-                            {hasDiscount && savedAmount > 0 ? (
-                              <Trans
-                                t={t}
-                                i18nKey='Pay {{amount}} <savings>• Save {{saved}}</savings>'
-                                values={{
+                          {showEpayEstimate && (
+                            <div className='text-muted-foreground mt-1.5 w-full text-xs sm:mt-2'>
+                              {hasDiscount && savedAmount > 0 ? (
+                                <Trans
+                                  t={t}
+                                  i18nKey='Pay {{amount}} <savings>• Save {{saved}}</savings>'
+                                  values={{
+                                    amount: formatCurrency(actualPrice),
+                                    saved: formatCurrency(savedAmount),
+                                  }}
+                                  components={{
+                                    savings: (
+                                      <span className='text-green-600' />
+                                    ),
+                                  }}
+                                />
+                              ) : (
+                                t('Pay {{amount}}', {
                                   amount: formatCurrency(actualPrice),
-                                  saved: formatCurrency(savedAmount),
-                                }}
-                                components={{
-                                  savings: <span className='text-green-600' />,
-                                }}
-                              />
-                            ) : (
-                              t('Pay {{amount}}', {
-                                amount: formatCurrency(actualPrice),
-                              })
-                            )}
-                          </div>
+                                })
+                              )}
+                            </div>
+                          )}
                         </Button>
                       )
                     })}
@@ -301,7 +312,7 @@ export function RechargeFormCard({
                   htmlFor='topup-amount'
                   className='text-muted-foreground text-xs font-medium tracking-wider uppercase'
                 >
-                  {t('Custom Amount')}
+                  {t('Custom Amount')} {siteSymbol}
                 </Label>
                 <div className='grid grid-cols-[minmax(0,1fr)_minmax(110px,0.55fr)] gap-2 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center'>
                   <Input
@@ -321,11 +332,15 @@ export function RechargeFormCard({
                       <Skeleton className='h-5 w-16' />
                     ) : (
                       <span className='text-sm font-semibold'>
-                        {formatPaymentAmount(
-                          paymentAmount,
-                          paymentCurrency,
-                          toIntlLocale(i18n.resolvedLanguage || i18n.language)
-                        )}
+                        {paymentAmount <= 0
+                          ? t('Quote unavailable')
+                          : formatPaymentAmount(
+                              paymentAmount,
+                              quote?.currency || paymentCurrency,
+                              toIntlLocale(
+                                i18n.resolvedLanguage || i18n.language
+                              )
+                            )}
                       </span>
                     )}
                   </div>
@@ -336,6 +351,11 @@ export function RechargeFormCard({
                 <Label className='text-muted-foreground text-xs font-medium tracking-wider uppercase'>
                   {t('Payment Method')}
                 </Label>
+                {localAmount !== '' && !topupAmount && (
+                  <p role='alert' className='text-destructive text-sm'>
+                    {t('Enter a positive whole number')}
+                  </p>
+                )}
                 {hasStandardPaymentMethods ? (
                   <div className='grid grid-cols-2 gap-1.5 sm:gap-3 lg:grid-cols-3'>
                     {topupInfo?.pay_methods?.map((method) => {
@@ -343,7 +363,7 @@ export function RechargeFormCard({
                         method.min_topup || 0,
                         getMinTopupAmount(topupInfo)
                       )
-                      const disabled = minTopup > topupAmount
+                      const disabled = !topupAmount || minTopup > topupAmount
                       const disabledReason = disabled
                         ? t('Minimum topup amount: {{amount}}', {
                             amount: minTopup,

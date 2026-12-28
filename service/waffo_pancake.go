@@ -56,6 +56,7 @@ type WaffoPancakeWebhookEvent struct {
 }
 
 type WaffoPancakeWebhookData struct {
+	PaymentID string
 	// OrderID = Pancake ORD_* (logs); OrderMerchantExternalID = our trade_no (lookup).
 	OrderID                       string
 	OrderMerchantExternalID       string
@@ -184,6 +185,10 @@ func VerifyConfiguredWaffoPancakeWebhook(payload string, signatureHeader string)
 	if storeID := strings.TrimSpace(setting.WaffoPancakeStoreID); storeID == "" || evt.StoreID != storeID {
 		return nil, fmt.Errorf("Waffo Pancake webhook store mismatch")
 	}
+	paymentID := ""
+	if evt.Data.PaymentID != nil {
+		paymentID = *evt.Data.PaymentID
+	}
 	identity := ""
 	if evt.Data.MerchantProvidedBuyerIdentity != nil {
 		identity = *evt.Data.MerchantProvidedBuyerIdentity
@@ -200,6 +205,7 @@ func VerifyConfiguredWaffoPancakeWebhook(payload string, signatureHeader string)
 		StoreID:   evt.StoreID,
 		Mode:      string(evt.Mode),
 		Data: WaffoPancakeWebhookData{
+			PaymentID:                     paymentID,
 			OrderID:                       evt.Data.OrderID,
 			OrderMerchantExternalID:       externalID,
 			BuyerEmail:                    evt.Data.BuyerEmail,
@@ -454,6 +460,13 @@ func SaveWaffoPancakeConfig(ctx context.Context, merchantID, privateKey, returnU
 	}
 
 	var syncResult *WaffoPancakePriceSyncResult
+	pricing, pricingErr := setting.CurrentPancakePricing()
+	if pricingErr != nil {
+		return nil, pricingErr
+	}
+	if err := pricing.Validate(currency); err != nil {
+		return nil, err
+	}
 	if currency != setting.GetWaffoPancakeCurrency() {
 		key := strings.TrimSpace(privateKey)
 		if key == "" {

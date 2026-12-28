@@ -34,7 +34,17 @@ export interface ApiResponse<T = unknown> {
  */
 export type TopupInfoResponse = ApiResponse<TopupInfo>
 export type RedemptionResponse = ApiResponse<number>
-export type AmountResponse = ApiResponse<string>
+export type AmountResponse = ApiResponse<string> & {
+  quote?: string
+  symbol?: string
+  currency?: string
+  credit_quota?: number
+  expires_at?: number
+  source?: string
+  rate_time?: number
+  anchor_rate?: number
+  product_rate?: number
+}
 export type PaymentResponse = ApiResponse<Record<string, unknown>> & {
   url?: string
 }
@@ -148,6 +158,8 @@ export interface TopupInfo {
   waffo_min_topup?: number
   /** Whether Waffo Pancake topup is enabled */
   enable_waffo_pancake_topup?: boolean
+  pancake_credit_symbol?: string
+  pancake_rate_source?: string
   /** Minimum topup amount for Waffo Pancake */
   waffo_pancake_min_topup?: number
   /** Waffo Pancake settlement currency (ISO 4217, e.g. USD, JPY) */
@@ -202,6 +214,8 @@ export interface WaffoPaymentRequest {
  * Waffo Pancake payment request parameters
  */
 export interface WaffoPancakePaymentRequest {
+  quote?: string
+  unit?: 'CUSTOM'
   /** Topup amount */
   amount: number
 }
@@ -210,6 +224,7 @@ export interface WaffoPancakePaymentRequest {
  * Amount calculation request
  */
 export interface AmountRequest {
+  unit?: 'CUSTOM'
   /** Topup amount to calculate */
   amount: number
 }
@@ -269,6 +284,11 @@ export type TopupStatus = 'success' | 'pending' | 'expired'
  * Topup billing record
  */
 export interface TopupRecord {
+  currency?: string
+  credit_symbol?: string
+  paid_amount?: string
+  settlement_currency?: string
+  settlement_amount?: string
   /** Record ID */
   id: number
   /** User ID */

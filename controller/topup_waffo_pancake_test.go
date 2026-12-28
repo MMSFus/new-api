@@ -1,7 +1,10 @@
 package controller
 
 import (
+	"github.com/gin-gonic/gin"
 	"maps"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -89,4 +92,32 @@ func TestGetWaffoPancakePayMoney(t *testing.T) {
 			require.InDelta(t, tc.expected, actual, 0.000001)
 		})
 	}
+}
+
+func TestPancakeDraftPreview(t *testing.T) {
+	general := operation_setting.GetGeneralSetting()
+	old := *general
+	unit, cur := common.QuotaPerUnit, setting.WaffoPancakeCurrency
+	t.Cleanup(func() { *general = old; common.QuotaPerUnit = unit; setting.WaffoPancakeCurrency = cur })
+	general.CustomCurrencyExchangeRate = 6.65
+	general.CustomCurrencySymbol = "MC"
+	common.QuotaPerUnit = 500000
+	setting.WaffoPancakeCurrency = "CNY"
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest("POST", "/api/option/pancake/preview", strings.NewReader(`{"enabled":true,"anchor":"CNY","face":1,"source":"waffo"}`))
+	PreviewPancakePricing(ctx)
+	var resp struct {
+		Success bool
+		Data    []struct {
+			Quota                int
+			Price, Symbol, Quote string
+		}
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &resp))
+	require.True(t, resp.Success)
+	require.Len(t, resp.Data, 3)
+	require.Equal(t, 751880, resp.Data[0].Quota)
+	require.Equal(t, "10.00", resp.Data[0].Price)
+	require.Empty(t, resp.Data[0].Quote)
 }

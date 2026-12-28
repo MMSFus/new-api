@@ -353,3 +353,68 @@ func TestRechargeEpayEnforcesFinalWalletQuotaLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestManualCreemRawQuota(t *testing.T) {
+	truncateTables(t)
+	insertUserForPaymentGuardTest(t, 143, 0)
+	order := TopUp{UserId: 143, TradeNo: "creem-manual", Amount: 1234, PaymentProvider: PaymentProviderCreem, Status: common.TopUpStatusPending}
+	require.NoError(t, order.Insert())
+	require.NoError(t, ManualCompleteTopUp(order.TradeNo, ""))
+	assert.Equal(t, 1234, getUserQuotaForPaymentGuardTest(t, 143))
+}
+
+func TestPancakeCreditSnapshot(t *testing.T) {
+	truncateTables(t)
+	insertUserForPaymentGuardTest(t, 141, 0)
+	order := TopUp{UserId: 141, TradeNo: "WAFFO_PANCAKE-MC-test", Amount: 10, Money: 1.49, Currency: "USD", PaymentProvider: PaymentProviderWaffoPancake, Status: common.TopUpStatusPending}
+	require.NoError(t, order.Insert())
+	require.Error(t, ManualCompleteTopUp(order.TradeNo, ""), "an MC order without verified payment must stay pending")
+	require.Error(t, RechargeWaffoPancake(order.TradeNo))
+	assert.Zero(t, getUserQuotaForPaymentGuardTest(t, 141))
+}
+
+func TestPancakeOrderMigrationAndSettlement(t *testing.T) {
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := setupChannelCostDialect(t, dialect)
+			var version string
+			query := "SELECT version()"
+			if dialect == "sqlite" {
+				query = "SELECT sqlite_version()"
+			}
+			require.NoError(t, db.Raw(query).Scan(&version).Error)
+			t.Log(version)
+			require.NoError(t, db.AutoMigrate(&User{}))
+			t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(&User{})) })
+			insertUserForPaymentGuardTest(t, 142, 0)
+			insertTopUpForPaymentGuardTest(t, "legacy-pancake", 142, PaymentProviderWaffoPancake)
+			for _, col := range []string{"pricing_snapshot", "paid_amount", "credit_quota", "credit_symbol", "settlement_currency", "settlement_amount", "provider_payment_id", "provider_order_id"} {
+				require.NoError(t, db.Migrator().DropColumn(&TopUp{}, col))
+			}
+			for range 2 {
+				require.NoError(t, db.AutoMigrate(&TopUp{}))
+			}
+			old := common.QuotaPerUnit
+			common.QuotaPerUnit = 500000
+			t.Cleanup(func() { common.QuotaPerUnit = old })
+			require.NoError(t, RechargeWaffoPancake("legacy-pancake"))
+			assert.Equal(t, 1000000, getUserQuotaForPaymentGuardTest(t, 142))
+			order := TopUp{UserId: 142, TradeNo: PancakeMCTradePrefix + "q1", Amount: 10, Money: 1.49, Currency: "USD", PaymentProvider: PaymentProviderWaffoPancake, Status: common.TopUpStatusPending, CreditSymbol: "MC", CreditQuota: 751880, PricingSnapshot: `{"id":"q1","amount":10,"quota":751880,"currency":"USD","price":"1.49","user":142}`}
+			require.NoError(t, order.Insert())
+			require.Error(t, ManualCompleteTopUp(order.TradeNo, ""))
+			verified := VerifiedPancakePayment{ID: "PAY_1", OrderID: "ORD_1", Currency: "USD", Amount: "1.39", SettlementCurrency: "CNY", SettlementAmount: "10.28"}
+			require.Error(t, CompletePancakePayment(order.TradeNo, &verified))
+			assert.Equal(t, 1000000, getUserQuotaForPaymentGuardTest(t, 142))
+			verified.Amount = "1.49"
+			common.QuotaPerUnit = 400000
+			for range 2 {
+				require.NoError(t, CompletePancakePayment(order.TradeNo, &verified))
+			}
+			assert.Equal(t, 1751880, getUserQuotaForPaymentGuardTest(t, 142))
+			saved := GetTopUpByTradeNo(order.TradeNo)
+			require.NotNil(t, saved)
+			assert.Equal(t, "10.28", saved.SettlementAmount)
+			assert.Equal(t, "CNY", saved.SettlementCurrency)
+		})
+	}
+}
