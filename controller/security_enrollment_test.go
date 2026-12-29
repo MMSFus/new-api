@@ -1881,3 +1881,220 @@ func TestSecurityEnrollmentRejectsChangedFirstFactorPolicy(t *testing.T) {
 		}
 	}
 }
+
+// Configure via the same proof and session-rotation endpoints used by the UI.
+func setSecondaryForTest(t *testing.T, identity service.AuthIdentity, scope, mode, password, method string) service.AuthIdentity {
+	t.Helper()
+	proof := issueSecurityEnrollmentProof(t, identity, service.VerificationOperation{Scope: scope}, method)
+	payload, err := common.Marshal(gin.H{"scope": scope, "mode": mode, "password": password})
+	require.NoError(t, err)
+	response := securityEnrollmentRequest("POST", "/api/user/secondary-password", string(payload), proof, identity, SetSecondaryPassword)
+	body := decodeSecurityEnrollmentResponse(t, response)
+	require.True(t, body.Success, body.Message)
+	var rotated service.AuthBundle
+	require.NoError(t, common.Unmarshal(body.Data, &rotated))
+	next, err := service.ParseAccessToken(rotated.AccessToken)
+	require.NoError(t, err)
+	assert.Equal(t, identity.UserAuthVersion+1, next.UserAuthVersion)
+	assert.Equal(t, identity.SessionID, next.SessionID)
+	return next
+}
+
+func TestSecondaryPasswordLifecycle(t *testing.T) {
+	user, identity := setupSecurityEnrollmentTest(t)
+	password := "separate password "
+	same := "enrollment-password"
+	require.ErrorIs(t, model.UpdateSecondaryPassword(identity, &same, model.SecondaryAny, false, true), model.ErrSecondaryPasswordSame)
+	require.ErrorIs(t, model.UpdateSecondaryPassword(identity, &password, model.SecondaryFactorFirst, false, true), model.ErrSecondaryFactorRequired)
+	next := setSecondaryForTest(t, identity, "secondary_password.setup", model.SecondaryAny, password, "password")
+	require.Error(t, service.ValidateStepUpIdentity(identity))
+	require.ErrorIs(t, model.ChangeUserPassword(next, &model.User{Password: password, OriginalPassword: same}, false), model.ErrSecondaryPasswordSame)
+	user.AuthVersion = next.UserAuthVersion
+	challenge, err := service.StartLoginVerification(user, "password", nil)
+	require.NoError(t, err)
+	require.NotNil(t, challenge)
+	require.Equal(t, []service.VerificationMethodOption{{Method: "secondary_password", Available: true}}, challenge.Methods)
+	input := service.VerificationInput{Method: "secondary_password", Password: password}
+	for range common.MaxFailAttempts {
+		_, err = service.VerifyLoginSecondaryPassword(challenge.FlowToken, service.VerificationInput{Password: strings.TrimSpace(password)}, "", "")
+		require.ErrorIs(t, err, service.ErrVerificationFailed)
+	}
+	input.Scope = service.VerificationScopeAccountDelete
+	_, err = service.VerifySecurityInput(next, input)
+	assert.ErrorIs(t, err, service.ErrVerificationUnavailable)
+	require.NoError(t, model.DB.Table("users").Where("id = ?", user.Id).Update("secondary_locked_until", time.Now().Unix()-1).Error)
+	login, err := service.VerifyLoginSecondaryPassword(challenge.FlowToken, input, "", "")
+	require.NoError(t, err)
+	require.NotNil(t, login.Bundle)
+	_, err = service.VerifyLoginSecondaryPassword(challenge.FlowToken, input, "", "")
+	require.ErrorIs(t, err, model.ErrAuthFlowConsumed)
+	next = setSecondaryForTest(t, next, "secondary_password.change", model.SecondaryAny, "replacement password", "secondary_password")
+	_, err = service.VerifySecurityInput(next, input)
+	require.ErrorIs(t, err, service.ErrVerificationFailed)
+	next = setSecondaryForTest(t, next, "secondary_password.disable", model.SecondaryAny, "", "secondary_password")
+	status := securityEnrollmentRequest("GET", "/api/user/secondary-password", "", "", next, SecondaryPasswordStatus)
+	assert.Contains(t, status.Body.String(), `"enabled":false`)
+	assert.NotContains(t, status.Body.String(), "hash")
+}
+
+func TestSecondaryPasswordOrderedVerification(t *testing.T) {
+	for _, mode := range []string{model.SecondaryAny, model.SecondaryPasswordFirst, model.SecondaryFactorFirst} {
+		t.Run(mode, func(t *testing.T) {
+			user, identity := setupSecurityEnrollmentTest(t)
+			require.NoError(t, model.DB.Model(user).Update("role", common.RoleAdminUser).Error)
+			key := newSecurityLoginPasskey(t, user.Id)
+			factor := &model.TwoFA{UserId: user.Id, Secret: "JBSWY3DPEHPK3PXP", IsEnabled: true}
+			require.NoError(t, model.DB.Create(factor).Error)
+			password := "secondary passphrase"
+			identity = setSecondaryForTest(t, identity, "secondary_password.setup", mode, password, "passkey")
+			user.AuthVersion = identity.UserAuthVersion
+			challenge, err := service.StartLoginVerification(user, "password", nil)
+			require.NoError(t, err)
+			require.NotNil(t, challenge)
+			code, err := totp.GenerateCode(factor.Secret, time.Now())
+			require.NoError(t, err)
+			secondary := service.VerificationInput{Method: "secondary_password", Password: password, Scope: service.VerificationScopeAdminUserUpdate, Context: json.RawMessage(`{"user_id":9}`)}
+			otp := service.VerificationInput{Method: "2fa", Code: code, Scope: secondary.Scope, Context: secondary.Context}
+			if mode == model.SecondaryAny {
+				require.Len(t, challenge.Methods, 3)
+				for _, method := range []string{"passkey", "2fa", "secondary_password"} {
+					_, err = service.RequireLoginVerification(challenge.FlowToken, method)
+					assert.NoError(t, err)
+				}
+				proof, err := service.VerifySecurityInput(identity, secondary)
+				require.NoError(t, err)
+				assert.NotEmpty(t, proof.ProofToken)
+				assert.Nil(t, proof.Next)
+				return
+			}
+			first, second := otp, secondary
+			if mode == model.SecondaryPasswordFirst {
+				first, second = secondary, otp
+			}
+			_, err = service.RequireLoginVerification(challenge.FlowToken, second.Method)
+			require.ErrorIs(t, err, service.ErrProofMethod)
+			_, err = service.VerifySecurityInput(identity, second)
+			require.ErrorIs(t, err, service.ErrProofMethod)
+			proof, err := service.VerifySecurityInput(identity, first)
+			require.NoError(t, err)
+			require.NotNil(t, proof.Next)
+			assert.Empty(t, proof.ProofToken)
+			op := service.VerificationOperation{Scope: first.Scope, Context: first.Context}
+			_, err = service.ConsumeOperationProof(proof.Next.FlowToken, identity, op)
+			assert.ErrorIs(t, err, service.ErrProofScope)
+			second.StepToken = proof.Next.FlowToken
+			wrong := second
+			wrong.Context = json.RawMessage(`{"user_id":10}`)
+			_, err = service.VerifySecurityInput(identity, wrong)
+			require.Error(t, err)
+			other := identity
+			other.SessionID = "different"
+			_, err = service.VerifySecurityInput(other, second)
+			require.Error(t, err)
+			final, err := service.VerifySecurityInput(identity, second)
+			require.NoError(t, err)
+			require.NotEmpty(t, final.ProofToken)
+			_, err = service.VerifySecurityInput(identity, second)
+			require.Error(t, err)
+			_, err = service.ConsumeOperationProof(final.ProofToken, identity, op)
+			require.NoError(t, err)
+			_, err = service.ConsumeOperationProof(final.ProofToken, identity, op)
+			assert.ErrorIs(t, err, service.ErrProofConsumed)
+			// Exercise the alternative Passkey choice in both orders through HTTP.
+			verify := func(token string, passkey bool) *httptest.ResponseRecorder {
+				payload := gin.H{"method": secondary.Method, "password": password, "flow_token": token}
+				handler := VerifyLogin
+				if passkey {
+					child, challenge := beginSecurityLoginPasskey(t, token)
+					payload = gin.H{"flow_token": token, "passkey_flow_token": child, "credential": securityPasskeyResponse(t, key, challenge, false, 0, true)}
+					handler = LoginPasskeyFinish
+				}
+				body, err := common.Marshal(payload)
+				require.NoError(t, err)
+				return securityEnrollmentRequest("POST", "/api/user/login/verify", string(body), "", service.AuthIdentity{}, handler)
+			}
+			response := verify(challenge.FlowToken, mode == model.SecondaryFactorFirst)
+			assert.Empty(t, response.Header().Values("Set-Cookie"))
+			result := decodeSecurityEnrollmentResponse(t, response)
+			require.True(t, result.Success, result.Message)
+			var next service.LoginChallenge
+			require.NoError(t, common.Unmarshal(result.Data, &next))
+			require.NotEmpty(t, next.FlowToken)
+			assert.NotEqual(t, challenge.FlowToken, next.FlowToken)
+			assert.Equal(t, challenge.ExpiresAt, next.ExpiresAt)
+			_, err = service.RequireLoginVerification(challenge.FlowToken, first.Method)
+			assert.ErrorIs(t, err, model.ErrAuthFlowConsumed)
+			response = verify(next.FlowToken, mode == model.SecondaryPasswordFirst)
+			require.True(t, decodeSecurityEnrollmentResponse(t, response).Success, response.Body.String())
+			assert.NotEmpty(t, response.Header().Values("Set-Cookie"))
+			require.NoError(t, model.DisableTwoFAForSession(identity))
+			require.ErrorIs(t, model.DeletePasskeyByUserIDWithAuthVersion(user.Id), model.ErrSecondaryFactorRequired)
+		})
+	}
+}
+
+func TestSecondaryPasswordAdminPasskeyAndExpiry(t *testing.T) {
+	operator, identity, target := setupAdminUserTest(t)
+	key := newSecurityLoginPasskey(t, operator.Id)
+	password := "operator secondary secret"
+	identity = setSecondaryForTest(t, identity, "secondary_password.setup", model.SecondaryAny, password, "passkey")
+	identity = setSecondaryForTest(t, identity, "secondary_password.mode", model.SecondaryPasswordFirst, "", "secondary_password")
+	input := service.VerificationInput{Method: service.VerificationMethodSecondaryPassword, Scope: service.VerificationScopeAdminUserManage, Context: json.RawMessage(fmt.Sprintf(`{"user_id":%d,"action":"disable"}`, target.Id)), Password: password}
+	first, err := service.VerifySecurityInput(identity, input)
+	require.NoError(t, err)
+	require.NotNil(t, first.Next)
+	require.NoError(t, model.DB.Model(&model.AuthFlow{}).Where("purpose = ?", model.AuthFlowPurposeSecurityProof).Update("expires_at", time.Now().Add(-time.Minute)).Error)
+	binding, err := service.BindVerificationOperation(service.VerificationOperation{Scope: input.Scope, Context: input.Context})
+	require.NoError(t, err)
+	require.ErrorIs(t, service.CheckVerificationStep(identity, binding, "passkey", first.Next.FlowToken), model.ErrAuthFlowExpired)
+	first, err = service.VerifySecurityInput(identity, input)
+	require.NoError(t, err)
+	require.NotNil(t, first.Next)
+	body := fmt.Sprintf(`{"id":%d,"action":"disable"}`, target.Id)
+	attempt := func(proof string) *httptest.ResponseRecorder {
+		return adminUserRequest("POST", "/api/user/manage", body, proof, identity, common.RoleRootUser, nil, ManageUser)
+	}
+	require.Equal(t, http.StatusForbidden, attempt(first.Next.FlowToken).Code)
+	stored, err := model.GetUserById(target.Id, false)
+	require.NoError(t, err)
+	require.Equal(t, common.UserStatusEnabled, stored.Status)
+	begin := decodePasskeyDomainBegin(t, passkeyDomainRequest(t, "/api/user/passkey/verify/begin", gin.H{"scope": input.Scope, "context": input.Context, "step_token": first.Next.FlowToken}, identity, "https://example.com", PasskeyVerifyBegin))
+	res := passkeyDomainRequest(t, "/api/user/passkey/verify/finish", gin.H{"flow_token": begin.FlowToken, "step_token": first.Next.FlowToken, "credential": securityPasskeyResponse(t, key, begin.Options.PublicKey.Challenge, false, 0, true)}, identity, "https://example.com", PasskeyVerifyFinish)
+	result := decodeSecurityEnrollmentResponse(t, res)
+	require.True(t, result.Success, result.Message)
+	var proof service.SecurityProof
+	require.NoError(t, common.Unmarshal(result.Data, &proof))
+	require.True(t, decodeSecurityEnrollmentResponse(t, attempt(proof.ProofToken)).Success)
+	stored, err = model.GetUserById(target.Id, false)
+	require.NoError(t, err)
+	assert.Equal(t, common.UserStatusDisabled, stored.Status)
+}
+
+func TestSecondaryPasswordDiscoverablePasskey(t *testing.T) {
+	for _, mode := range []string{model.SecondaryPasswordFirst, model.SecondaryFactorFirst} {
+		t.Run(mode, func(t *testing.T) {
+			user, identity := setupSecurityEnrollmentTest(t)
+			key := newSecurityLoginPasskey(t, user.Id)
+			setSecondaryForTest(t, identity, "secondary_password.setup", mode, "secondary passphrase", "passkey")
+			anonymous := service.AuthIdentity{}
+			begin := decodePasskeyDomainBegin(t, passkeyDomainRequest(t, "/api/user/passkey/login/begin", gin.H{}, anonymous, "https://example.com", PasskeyLoginBegin))
+			response := passkeyDomainRequest(t, "/api/user/passkey/login/finish", gin.H{"flow_token": begin.FlowToken, "credential": passkeyDomainAssertion(t, key, begin.Options.PublicKey.Challenge, "example.com", "https://example.com", user.Id, true)}, anonymous, "https://example.com", PasskeyLoginFinish)
+			result := decodeSecurityEnrollmentResponse(t, response)
+			require.True(t, result.Success, result.Message)
+			require.Empty(t, response.Header().Values("Set-Cookie"))
+			var challenge service.LoginChallenge
+			require.NoError(t, common.Unmarshal(result.Data, &challenge))
+			require.NotEmpty(t, challenge.FlowToken)
+			completed, err := service.VerifyLoginSecondaryPassword(challenge.FlowToken, service.VerificationInput{Password: "secondary passphrase"}, "", "")
+			require.NoError(t, err)
+			if mode == model.SecondaryPasswordFirst {
+				require.Nil(t, completed.Bundle)
+				require.NotNil(t, completed.Next)
+				assert.Equal(t, "passkey", completed.Next.Methods[0].Method)
+			} else {
+				require.NotNil(t, completed.Bundle)
+				assert.Nil(t, completed.Next)
+			}
+		})
+	}
+}

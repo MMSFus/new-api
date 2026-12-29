@@ -19,6 +19,7 @@ type flowPayload struct {
 }
 
 type FlowSecurity struct {
+	StepHash string `json:"step_hash,omitempty"`
 	model.AuthSessionIdentity
 	Scope          string                       `json:"scope"`
 	ContextHash    string                       `json:"context_hash"`

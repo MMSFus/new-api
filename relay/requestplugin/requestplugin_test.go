@@ -611,6 +611,28 @@ func TestDryRun(t *testing.T) {
 	}
 }
 
+func TestDryRunKeepsEarlierEffectsWhenStageStops(t *testing.T) {
+	for _, action := range []string{"throw", "reject"} {
+		t.Run(action, func(t *testing.T) {
+			setupPlugins(t, `[
+				{"id":"first","name":"First","plugin":"rp-stages","enabled":true,"global":true,"config":{"effects":{"outbound":[
+					{"type":"json.patch","ops":[{"op":"add","path":"/user","value":"kept"}]},
+					{"type":"header.patch","set":{"x-vendor":"one"}}]}}},
+				{"id":"second","name":"Second","plugin":"rp-stages","enabled":true,"global":true,"config":{"`+action+`":"outbound"}}
+			]`)
+			reply := "answer"
+			result := DryRun(context.Background(), DryRunInput{Format: "openai", Model: "gpt", Body: []byte(`{"model":"gpt"}`), Reply: &reply})
+			assert.Equal(t, action == "throw", result.Failed != nil)
+			assert.Equal(t, action == "reject", result.Rejected != nil)
+			assert.Equal(t, "kept", gjson.GetBytes(result.Body, "user").Str)
+			assert.Equal(t, "one", result.Headers.Set["X-Vendor"])
+			assert.Equal(t, "null", string(result.Reply))
+			require.NotEmpty(t, result.Steps)
+			assert.Equal(t, StageOutbound, result.Steps[len(result.Steps)-1].Stage)
+		})
+	}
+}
+
 func TestParamOverrideReply(t *testing.T) {
 	tctx := jsplugin.TransformContext{Stage: StageOutbound, Model: "gpt"}
 	reply, err := ParamOverride(tctx, []byte(`{"model":"gpt"}`), []byte(`{"operations":[{"mode":"set_header","path":"X-A","value":"1"},{"path":"user","mode":"set","value":"u"}]}`))
@@ -1130,6 +1152,89 @@ func chatText(body string) string {
 		text.WriteString(gjson.Get(data, "choices.0.delta.content").Str)
 	}
 	return text.String()
+}
+
+func TestReplyUsesSelectedChannelBeforeHandlerInit(t *testing.T) {
+	plugin, err := jsplugin.DefaultRegistry.Register(`export const meta = {apiVersion: 1, key: "rp-scoped-reply", name: "Scoped", version: "1.0.0", author: {name: "Test"}, scope: {channelTypes: [1]}};
+export function reply() { return {action: "stop", code: "reply.blocked"}; }
+export function report() {}`, jsplugin.Options{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = jsplugin.DefaultRegistry.Unregister(plugin.Meta.Key) })
+	setupPlugins(t, `[{"id":"scoped","name":"Scoped","plugin":"rp-scoped-reply","enabled":true,"plugin_scope":{"models":[],"channel_types":[1]}}]`)
+	for _, test := range []struct {
+		name                       string
+		previous, selected, status int
+	}{
+		{"first attempt", 0, 1, http.StatusBadRequest},
+		{"retry outside scope", 1, 3, http.StatusOK},
+		{"retry inside scope", 3, 1, http.StatusBadRequest},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c, recorder := replyContext(t, "/v1/chat/completions", types.RelayFormatOpenAI)
+			info := replyInfo(types.RelayFormatOpenAI, relayconstant.RelayModeChatCompletions)
+			if test.previous == 0 {
+				info.ChannelMeta = nil
+			} else {
+				info.ChannelType = test.previous
+			}
+			common.SetContextKey(c, constant.ContextKeyChannelType, test.selected)
+			finish := Reply(c, types.RelayFormatOpenAI, info)
+			info.InitChannelMeta(c)
+			writeAnswer(c, chatAnswer("hello"))
+			finish()
+			assert.Equal(t, test.status, recorder.Code)
+			assert.Equal(t, test.selected == 1, planOf(c).response != nil, "report capture")
+		})
+	}
+}
+
+func TestReportUsesReplyError(t *testing.T) {
+	for _, test := range []struct {
+		name, config string
+		stream       bool
+		status       int
+	}{
+		{"rejection", `{"stop":"blocked"}`, false, http.StatusBadRequest},
+		{"failure", `{"throw":true}`, false, http.StatusInternalServerError},
+		{"stream", `{"stop":"blocked"}`, true, http.StatusBadRequest},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server, received := newService(t)
+			registerNetPlugin(t)
+			setupReplyPlugins(t, `[
+				{"id":"policy","plugin":"rp-reply","name":"Policy","enabled":true,"global":true,"config":`+test.config+`},
+				{"id":"sink","plugin":"rp-net","name":"Sink","enabled":true,"config":{"url":"`+server.URL+`/report"}}
+			]`)
+			c, recorder := replyContext(t, "/v1/chat/completions", types.RelayFormatOpenAI)
+			info := replyInfo(types.RelayFormatOpenAI, relayconstant.RelayModeChatCompletions)
+			info.ChannelSetting.RequestPlugins = []string{"sink"}
+			common.SetContextKey(c, constant.ContextKeyChannelSetting, info.ChannelSetting)
+			finish := Reply(c, types.RelayFormatOpenAI, info)
+			var handlerErr *types.NewAPIError
+			if test.stream {
+				c.Writer.Header().Set("Content-Type", "text/event-stream")
+				_, _ = c.Writer.WriteString(chatChunk("blocked", ""))
+				handlerErr = types.NewError(context.Canceled, types.ErrorCodeBadResponseStatusCode)
+			} else {
+				writeAnswer(c, chatAnswer("blocked"))
+			}
+			finish()
+			Report(c, types.RelayFormatOpenAI, info, nil, handlerErr)
+			body := recorder.Body.String()
+			if test.stream {
+				data := sseData(body)
+				require.Len(t, data, 2)
+				body = data[0]
+			}
+			client := gjson.Get(body, "error")
+			require.True(t, client.Exists())
+			reported := gjson.Get(receive(t, received).Body, "record.error")
+			assert.Equal(t, int64(test.status), reported.Get("status").Int())
+			assert.Equal(t, client.Get("code").Str, reported.Get("code").Str)
+			assert.Equal(t, client.Get("message").Str, reported.Get("message").Str)
+			assert.NotContains(t, reported.Raw, "secret reply detail")
+		})
+	}
 }
 
 func TestReplyLeavesThePathAloneWithoutReplyInstances(t *testing.T) {

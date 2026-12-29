@@ -75,12 +75,13 @@ func (p *Plan) ingress(c *gin.Context, format types.RelayFormat, model string) (
 	c.Set(planContextKey, p)
 	group := requestGroup(c)
 	p.capture(c, group, model, 0, nil)
-	if len(p.scope(StageIngress, group, model, 0, nil)) == 0 {
+	instances := p.scope(StageIngress, group, model, 0, nil)
+	if len(instances) == 0 {
 		return false, nil, nil, nil
 	}
 	read := readStageBody(c)
 	user, token := requester(c)
-	outcome := p.Run(c.Request.Context(), Call{
+	outcome := p.runScoped(c.Request.Context(), Call{
 		Stage:  StageIngress,
 		Format: string(format),
 		Path:   c.Request.URL.Path,
@@ -90,7 +91,7 @@ func (p *Plan) ingress(c *gin.Context, format types.RelayFormat, model string) (
 		Token:  token,
 		Body:   read.body,
 		form:   read.form,
-	})
+	}, instances)
 	steps := auditSteps(outcome)
 	if apiErr := settle(c, outcome); apiErr != nil {
 		return false, steps, outcome.Record, apiErr
@@ -140,17 +141,16 @@ func TaskAttempt(c *gin.Context, info *relaycommon.RelayInfo) (bool, *types.NewA
 	call := attemptCall(c, info)
 	plan.capture(c, call.Group, call.Model, call.channelType(), call.Bound)
 	call.Stage, call.Late, call.Unpriced = StageIngress, true, true
-	if !slices.ContainsFunc(plan.scope(StageIngress, call.Group, call.Model, call.channelType(), call.Bound), func(instance *request_plugin_setting.Instance) bool {
+	instances := plan.scope(StageIngress, call.Group, call.Model, call.channelType(), call.Bound)
+	if !slices.ContainsFunc(instances, func(instance *request_plugin_setting.Instance) bool {
 		return !plan.ingressRan[instance.ID]
 	}) {
 		return changed, nil
 	}
 	read := readStageBody(c)
 	call.Body, call.form = read.body, read.form
-	outcome := plan.Run(c.Request.Context(), call)
-	info.RequestPluginSteps = append(info.RequestPluginSteps, auditSteps(outcome)...)
-	info.RequestPluginRecord = append(info.RequestPluginRecord, outcome.Record...)
-	if apiErr := settle(c, outcome); apiErr != nil {
+	outcome := plan.runScoped(c.Request.Context(), call, instances)
+	if apiErr := settleAttempt(c, info, outcome); apiErr != nil {
 		return changed, apiErr
 	}
 	if read.body == nil || bytes.Equal(outcome.Body, read.body) {
@@ -177,7 +177,8 @@ func TaskEgress(c *gin.Context, info *relaycommon.RelayInfo, body io.Reader) (io
 	call := attemptCall(c, info)
 	// The upstream body is the vendor's, whatever protocol the client used.
 	call.Stage, call.Format = StageEgress, string(types.RelayFormatTask)
-	if len(plan.scope(StageEgress, call.Group, call.Model, call.channelType(), call.Bound)) == 0 {
+	instances := plan.scope(StageEgress, call.Group, call.Model, call.channelType(), call.Bound)
+	if len(instances) == 0 {
 		return body, nil
 	}
 	var raw []byte
@@ -191,10 +192,8 @@ func TaskEgress(c *gin.Context, info *relaycommon.RelayInfo, body io.Reader) (io
 	if gjson.ValidBytes(raw) {
 		call.Body = raw
 	}
-	outcome := plan.Run(c.Request.Context(), call)
-	info.RequestPluginSteps = append(info.RequestPluginSteps, auditSteps(outcome)...)
-	info.RequestPluginRecord = append(info.RequestPluginRecord, outcome.Record...)
-	if apiErr := settle(c, outcome); apiErr != nil {
+	outcome := plan.runScoped(c.Request.Context(), call, instances)
+	if apiErr := settleAttempt(c, info, outcome); apiErr != nil {
 		return nil, apiErr
 	}
 	return body, nil
@@ -315,7 +314,8 @@ func Request(c *gin.Context, info *relaycommon.RelayInfo, modifierEffort string)
 		return nil, nil
 	}
 	call := attemptCall(c, info)
-	if len(plan.scope(StageRequest, call.Group, call.Model, call.channelType(), call.Bound)) == 0 {
+	instances := plan.scope(StageRequest, call.Group, call.Model, call.channelType(), call.Bound)
+	if len(instances) == 0 {
 		return nil, nil
 	}
 	body, err := common.Marshal(info.Request)
@@ -329,10 +329,8 @@ func Request(c *gin.Context, info *relaycommon.RelayInfo, modifierEffort string)
 	summary := summarize(body)
 	summary.ReasoningEffort = current
 	call.Stage, call.Format, call.Body, call.Summary, call.Effort = StageRequest, string(info.RelayFormat), body, &summary, current
-	outcome := plan.Run(c.Request.Context(), call)
-	info.RequestPluginSteps = append(info.RequestPluginSteps, auditSteps(outcome)...)
-	info.RequestPluginRecord = append(info.RequestPluginRecord, outcome.Record...)
-	if apiErr := settle(c, outcome); apiErr != nil {
+	outcome := plan.runScoped(c.Request.Context(), call, instances)
+	if apiErr := settleAttempt(c, info, outcome); apiErr != nil {
 		return nil, apiErr
 	}
 	return outcome.Reasoning, nil
@@ -361,9 +359,7 @@ func Outbound(c *gin.Context, info *relaycommon.RelayInfo, body []byte) ([]byte,
 	for _, attempt := range attemptStages[:2] {
 		call.Stage, call.Late = attempt.stage, attempt.late
 		outcome := plan.Run(c.Request.Context(), call)
-		info.RequestPluginSteps = append(info.RequestPluginSteps, auditSteps(outcome)...)
-		info.RequestPluginRecord = append(info.RequestPluginRecord, outcome.Record...)
-		if apiErr := settle(c, outcome); apiErr != nil {
+		if apiErr := settleAttempt(c, info, outcome); apiErr != nil {
 			return nil, apiErr
 		}
 		call.Body, call.Headers = outcome.Body, outcome.Headers
@@ -387,9 +383,7 @@ func Egress(c *gin.Context, info *relaycommon.RelayInfo, body []byte) *types.New
 	call := attemptCall(c, info)
 	call.Stage, call.Body, call.Headers = StageEgress, body, info.RequestPluginHeaders
 	outcome := plan.Run(c.Request.Context(), call)
-	info.RequestPluginSteps = append(info.RequestPluginSteps, auditSteps(outcome)...)
-	info.RequestPluginRecord = append(info.RequestPluginRecord, outcome.Record...)
-	return settle(c, outcome)
+	return settleAttempt(c, info, outcome)
 }
 
 // PassThrough runs the attempt stages of a channel attempt whose upstream
@@ -405,15 +399,17 @@ func PassThrough(c *gin.Context, info *relaycommon.RelayInfo, storage common.Bod
 	call := attemptCall(c, info)
 	for _, attempt := range attemptStages {
 		call.Stage, call.Late = attempt.stage, attempt.late
-		if attempt.stage == StageEgress && storage != nil && jsonRequest(c) && len(plan.scope(StageEgress, call.Group, call.Model, call.channelType(), call.Bound)) > 0 {
+		instances := plan.scope(call.Stage, call.Group, call.Model, call.channelType(), call.Bound)
+		if len(instances) == 0 {
+			continue
+		}
+		if attempt.stage == StageEgress && storage != nil && jsonRequest(c) {
 			if body, err := storage.Bytes(); err == nil && gjson.ValidBytes(body) {
 				call.Body = body
 			}
 		}
-		outcome := plan.Run(c.Request.Context(), call)
-		info.RequestPluginSteps = append(info.RequestPluginSteps, auditSteps(outcome)...)
-		info.RequestPluginRecord = append(info.RequestPluginRecord, outcome.Record...)
-		if apiErr := settle(c, outcome); apiErr != nil {
+		outcome := plan.runScoped(c.Request.Context(), call, instances)
+		if apiErr := settleAttempt(c, info, outcome); apiErr != nil {
 			return apiErr
 		}
 	}
@@ -475,6 +471,14 @@ func auditSteps(outcome Outcome) []relaycommon.RequestPluginStep {
 		steps = append(steps, step.RequestPluginStep)
 	}
 	return steps
+}
+
+// settleAttempt records the outcome before returning any error so the
+// failing instance is included in the attempt's logs.
+func settleAttempt(c *gin.Context, info *relaycommon.RelayInfo, outcome Outcome) *types.NewAPIError {
+	info.RequestPluginSteps = append(info.RequestPluginSteps, auditSteps(outcome)...)
+	info.RequestPluginRecord = append(info.RequestPluginRecord, outcome.Record...)
+	return settle(c, outcome)
 }
 
 // settle logs the failed steps and turns a rejection or a failure that stops
@@ -638,17 +642,19 @@ func DryRun(ctx context.Context, input DryRunInput) DryRunResult {
 	if result.ReasoningEffortBefore == "" {
 		result.ReasoningEffortBefore, _ = relaycommon.ReasoningEffortFromJSON(types.RelayFormat(input.Format), input.Body)
 	}
-	if input.Reply != nil {
-		result.Reply, _ = common.Marshal(DryRunReply{Text: *input.Reply})
-	}
-	plan := NewPlan()
+	var plan *Plan
 	if input.Instance != nil {
 		instance := *input.Instance
 		// An unsaved instance runs on every model and channel.
 		instance.Enabled, instance.Global, instance.Models, instance.PluginScope = true, true, nil, nil
 		plan = newPlanOf([]request_plugin_setting.Instance{instance})
+	} else {
+		plan = NewPlan()
 	}
 	if plan == nil {
+		if input.Reply != nil {
+			result.Reply, _ = common.Marshal(DryRunReply{Text: *input.Reply})
+		}
 		return result
 	}
 	call := Call{Format: input.Format, Path: input.Path, Model: input.Model, UpstreamModel: input.Model, Group: input.Group, User: input.User, Body: input.Body}
@@ -673,14 +679,15 @@ func DryRun(ctx context.Context, input DryRunInput) DryRunResult {
 		outcome := plan.Run(ctx, call)
 		result.Steps = append(result.Steps, outcome.Steps...)
 		result.Record = append(result.Record, outcome.Record...)
-		if outcome.Rejected != nil || outcome.Failed != nil {
-			result.Rejected, result.Failed = outcome.Rejected, outcome.Failed
-			break
-		}
+		// A later stop leaves the earlier instances' effects in the preview.
 		if outcome.Reasoning != nil {
 			result.ReasoningEffort = outcome.Reasoning.Effort
 		}
 		call.Body, call.Headers = outcome.Body, outcome.Headers
+		if outcome.Rejected != nil || outcome.Failed != nil {
+			result.Rejected, result.Failed = outcome.Rejected, outcome.Failed
+			break
+		}
 	}
 	result.Body = call.Body
 	if input.Reply != nil {

@@ -20,7 +20,7 @@ import { api } from '@/lib/api'
 import { authRequestOptions, authResult } from '@/lib/secure-verification'
 
 import type {
-  SecurityProof,
+  VerificationResult,
   VerificationOperation,
 } from '../secure-verification/types'
 import type { ApiResponse, PasskeyOptionsPayload, PasskeyStatus } from './types'
@@ -109,13 +109,15 @@ export async function finishPasskeyLogin(
 export function beginPasskeyVerification(
   operation: VerificationOperation,
   signal?: AbortSignal,
-  rpID?: string
+  rpID?: string,
+  stepToken?: string
 ): Promise<PasskeyOptionsPayload> {
   return authResult(
     api.post(
       '/api/user/passkey/verify/begin',
       {
         scope: operation.scope,
+        ...(stepToken ? { step_token: stepToken } : {}),
         ...(rpID ? { rp_id: rpID } : {}),
         ...(operation.context ? { context: operation.context } : {}),
       },
@@ -127,12 +129,17 @@ export function beginPasskeyVerification(
 export function finishPasskeyVerification(
   flowToken: string,
   payload: Record<string, unknown>,
-  signal?: AbortSignal
-): Promise<SecurityProof> {
+  signal?: AbortSignal,
+  stepToken?: string
+): Promise<VerificationResult> {
   return authResult(
     api.post(
       '/api/user/passkey/verify/finish',
-      { flow_token: flowToken, credential: payload },
+      {
+        flow_token: flowToken,
+        credential: payload,
+        ...(stepToken ? { step_token: stepToken } : {}),
+      },
       { ...authRequestOptions, singleUseAuthorization: true, signal }
     )
   )

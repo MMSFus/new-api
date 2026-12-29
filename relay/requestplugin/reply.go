@@ -79,10 +79,9 @@ func Reply(c *gin.Context, format types.RelayFormat, info *relaycommon.RelayInfo
 	}
 	setting, _ := common.GetContextKeyType[dto.ChannelSettings](c, constant.ContextKeyChannelSetting)
 	group := requestGroup(c)
-	channelType := 0
-	if info.ChannelMeta != nil {
-		channelType = info.ChannelType
-	}
+	// The handler refreshes info.ChannelMeta after Reply. Until then it
+	// may still describe the previous attempt.
+	channelType := common.GetContextKeyInt(c, constant.ContextKeyChannelType)
 	// The attempt's channel and settled group may bring report instances.
 	// Their capture goes below this check, so a report gets what the client
 	// got. A Realtime session reports each response itself.
@@ -104,6 +103,7 @@ func Reply(c *gin.Context, format types.RelayFormat, info *relaycommon.RelayInfo
 		info:           info,
 		format:         format,
 		check:          newReplyCheck(ctx, plan, instances),
+		capture:        plan.response,
 		parent:         parent,
 		cancel:         cancel,
 		recordAt:       -1,
@@ -767,14 +767,15 @@ const (
 // report sees what the client got.
 type replyWriter struct {
 	gin.ResponseWriter
-	c      *gin.Context
-	info   *relaycommon.RelayInfo
-	format types.RelayFormat
-	check  *replyCheck
-	parent context.Context
-	cancel context.CancelFunc
-	mu     sync.Mutex
-	mode   int
+	c       *gin.Context
+	info    *relaycommon.RelayInfo
+	format  types.RelayFormat
+	check   *replyCheck
+	capture *responseCapture
+	parent  context.Context
+	cancel  context.CancelFunc
+	mu      sync.Mutex
+	mode    int
 	// status is the status the handler set and the writer has not passed on.
 	status int
 	// buffer is the answer so far, or the unfinished event of a stream.
@@ -943,12 +944,11 @@ func (w *replyWriter) finishWhole() {
 	w.sync()
 	if w.check.stop != nil {
 		w.stopped = true
-		apiErr := w.stopError()
-		encoded, _ := common.Marshal(replyErrorBody(w.c, w.format, apiErr))
+		status, encoded := w.stopResponse()
 		header := w.ResponseWriter.Header()
 		header.Set("Content-Type", "application/json; charset=utf-8")
 		header.Set("Content-Length", strconv.Itoa(len(encoded)))
-		w.ResponseWriter.WriteHeader(apiErr.StatusCode)
+		w.ResponseWriter.WriteHeader(status)
 		_, _ = w.ResponseWriter.Write(encoded)
 		return
 	}
@@ -986,13 +986,24 @@ func (w *replyWriter) targetPlugin(instance string) string {
 	return ""
 }
 
-// replyErrorBody is an error as the client's format writes it.
-func replyErrorBody(c *gin.Context, format types.RelayFormat, apiErr *types.NewAPIError) gin.H {
-	upstreamURLs := common.UpstreamAddresses(c)
-	if format == types.RelayFormatClaude {
-		return gin.H{"type": "error", "error": apiErr.ToClaudeError(upstreamURLs...)}
+// stopResponse encodes the HTTP or SSE error and keeps it for Report.
+// The handler may return success or a cancellation after this response.
+func (w *replyWriter) stopResponse() (int, []byte) {
+	apiErr := w.stopError()
+	if w.capture != nil {
+		w.capture.mu.Lock()
+		w.capture.replyErr = apiErr
+		w.capture.mu.Unlock()
 	}
-	return gin.H{"error": apiErr.ToOpenAIError(upstreamURLs...)}
+	upstreamURLs := common.UpstreamAddresses(w.c)
+	var body gin.H
+	if w.format == types.RelayFormatClaude {
+		body = gin.H{"type": "error", "error": apiErr.ToClaudeError(upstreamURLs...)}
+	} else {
+		body = gin.H{"error": apiErr.ToOpenAIError(upstreamURLs...)}
+	}
+	encoded, _ := common.Marshal(body)
+	return apiErr.StatusCode, encoded
 }
 
 // events reads the whole events of the buffer.
@@ -1483,8 +1494,7 @@ func (w *replyWriter) stopStream() {
 		w.sync()
 		return
 	}
-	apiErr := w.stopError()
-	encoded, _ := common.Marshal(replyErrorBody(w.c, w.format, apiErr))
+	_, encoded := w.stopResponse()
 	if w.format == types.RelayFormatClaude {
 		_, _ = w.ResponseWriter.Write([]byte("event: error\ndata: " + string(encoded) + "\n\n"))
 	} else {

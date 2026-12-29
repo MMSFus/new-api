@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useEffect, useMemo, useRef } from 'react'
-import { useForm } from 'react-hook-form'
+import { useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import * as z from 'zod'
@@ -52,6 +52,7 @@ import {
 import { SettingsPageFormActions } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
+import type { SecuritySettings } from '../types'
 
 const ssrfSchema = z.object({
   fetch_setting: z.object({
@@ -61,7 +62,15 @@ const ssrfSchema = z.object({
     ip_filter_mode: z.boolean(),
     domain_list: z.string(),
     ip_list: z.string(),
-    allowed_ports: z.string(),
+    allowed_ports: z.string().refine(
+      (value) =>
+        parsePorts(value).every((port) => {
+          if (!/^\d+(-\d+)?$/.test(port)) return false
+          const [start, end = start] = port.split('-').map(Number)
+          return start >= 1 && start <= end && end <= 65535
+        }),
+      'Invalid input'
+    ),
     apply_ip_filter_for_domain: z.boolean(),
   }),
 })
@@ -69,28 +78,13 @@ const ssrfSchema = z.object({
 type SSRFFormValues = z.output<typeof ssrfSchema>
 type SSRFFormInput = z.input<typeof ssrfSchema>
 
-type NormalizedSSRFValues = {
-  'fetch_setting.enable_ssrf_protection': boolean
-  'fetch_setting.allow_private_ip': boolean
-  'fetch_setting.domain_filter_mode': boolean
-  'fetch_setting.ip_filter_mode': boolean
-  'fetch_setting.domain_list': string[]
-  'fetch_setting.ip_list': string[]
-  'fetch_setting.allowed_ports': number[]
-  'fetch_setting.apply_ip_filter_for_domain': boolean
-}
+type NormalizedSSRFValues = Pick<
+  SecuritySettings,
+  `fetch_setting.${keyof SSRFFormValues['fetch_setting']}`
+>
 
 type SSRFSectionProps = {
-  defaultValues: {
-    'fetch_setting.enable_ssrf_protection': boolean
-    'fetch_setting.allow_private_ip': boolean
-    'fetch_setting.domain_filter_mode': boolean
-    'fetch_setting.ip_filter_mode': boolean
-    'fetch_setting.domain_list': string[]
-    'fetch_setting.ip_list': string[]
-    'fetch_setting.allowed_ports': number[]
-    'fetch_setting.apply_ip_filter_for_domain': boolean
-  }
+  defaultValues: NormalizedSSRFValues
 }
 
 const splitLines = (value: string) =>
@@ -99,11 +93,11 @@ const splitLines = (value: string) =>
     .map((entry) => entry.trim())
     .filter(Boolean)
 
-const parsePorts = (value: string) =>
-  value
-    .split(',')
-    .map((item) => Number.parseInt(item.trim(), 10))
-    .filter((port) => Number.isFinite(port))
+const parsePorts = (value: string): string[] => {
+  // Only an explicitly empty field means all ports. Keep malformed items for validation.
+  if (!value.trim()) return []
+  return value.split(',').map((item) => item.trim().replaceAll(/\s*-\s*/g, '-'))
+}
 
 const buildFormDefaults = (
   defaults: SSRFSectionProps['defaultValues']
@@ -132,7 +126,9 @@ const normalizeDefaults = (
   'fetch_setting.ip_filter_mode': defaults['fetch_setting.ip_filter_mode'],
   'fetch_setting.domain_list': defaults['fetch_setting.domain_list'],
   'fetch_setting.ip_list': defaults['fetch_setting.ip_list'],
-  'fetch_setting.allowed_ports': defaults['fetch_setting.allowed_ports'],
+  'fetch_setting.allowed_ports': parsePorts(
+    defaults['fetch_setting.allowed_ports'].join(',')
+  ),
   'fetch_setting.apply_ip_filter_for_domain':
     defaults['fetch_setting.apply_ip_filter_for_domain'],
 })
@@ -201,15 +197,17 @@ export function SSRFSection({ defaultValues }: SSRFSectionProps) {
     baselineRef.current = normalized
   }
 
-  const domainFilterMode = form.watch('fetch_setting.domain_filter_mode')
-  const ipFilterMode = form.watch('fetch_setting.ip_filter_mode')
+  const [domainFilterMode, ipFilterMode] = useWatch({
+    control: form.control,
+    name: ['fetch_setting.domain_filter_mode', 'fetch_setting.ip_filter_mode'],
+  })
 
   return (
     <SettingsSection title={t('SSRF Protection')}>
       <Form {...form}>
-        <SettingsForm onSubmit={form.handleSubmit(onSubmit)}>
+        <SettingsForm onSubmit={(event) => form.handleSubmit(onSubmit)(event)}>
           <SettingsPageFormActions
-            onSave={form.handleSubmit(onSubmit)}
+            onSave={() => form.handleSubmit(onSubmit)()}
             isSaving={updateOption.isPending}
             saveLabel='Save SSRF settings'
           />
@@ -400,7 +398,8 @@ export function SSRFSection({ defaultValues }: SSRFSectionProps) {
                 <FormDescription>
                   {t(
                     'Comma-separated list of allowed ports (empty = all ports)'
-                  )}
+                  )}{' '}
+                  {t('Example:')} 443, 8000-9000
                 </FormDescription>
                 <FormMessage />
               </FormItem>

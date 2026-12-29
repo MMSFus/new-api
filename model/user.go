@@ -84,42 +84,48 @@ type User struct {
 	OriginalPassword string `json:"original_password" gorm:"-:all"` // this field is only for Password change verification, don't save it to database!
 	// signupGiftQuota is the resolved QuotaForNewUser granted at insert, so the
 	// sign-up log reports exactly what was credited. Not persisted.
-	signupGiftQuota      int                        `gorm:"-:all"`
-	DisplayName          string                     `json:"display_name" gorm:"index" validate:"max=20"`
-	Role                 int                        `json:"role" gorm:"type:int;default:1"`   // admin, common
-	Status               int                        `json:"status" gorm:"type:int;default:1"` // enabled, disabled
-	Email                string                     `json:"email" gorm:"index" validate:"max=50"`
-	GitHubId             string                     `json:"github_id" gorm:"column:github_id;index"`
-	DiscordId            string                     `json:"discord_id" gorm:"column:discord_id;index"`
-	OidcId               string                     `json:"oidc_id" gorm:"column:oidc_id;index"`
-	WeChatId             string                     `json:"wechat_id" gorm:"column:wechat_id;index"`
-	TelegramId           string                     `json:"telegram_id" gorm:"column:telegram_id;index"`
-	VerificationCode     string                     `json:"verification_code" gorm:"-:all"`                         // this field is only for Email verification, don't save it to database!
-	AccessToken          *string                    `json:"-" gorm:"type:char(32);column:access_token;uniqueIndex"` // Deprecated: 旧版面板访问令牌，仅在升级后的过渡期内使用；删除 users.access_token 列时一并移除。
-	AccessTokenCreatedAt *int64                     `json:"-" gorm:"type:bigint;column:access_token_created_at"`    // Deprecated: 旧版面板访问令牌，仅在升级后的过渡期内使用；删除 users.access_token 列时一并移除。
-	Quota                int                        `json:"quota" gorm:"type:int;default:0"`
-	UsedQuota            int                        `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
-	RequestCount         int                        `json:"request_count" gorm:"type:int;default:0;"`               // request number
-	Group                string                     `json:"group" gorm:"type:varchar(64);default:'default'"`
-	AffCode              string                     `json:"aff_code" gorm:"type:varchar(32);column:aff_code;uniqueIndex"`
-	AffCount             int                        `json:"aff_count" gorm:"type:int;default:0;column:aff_count"`
-	AffQuota             int                        `json:"aff_quota" gorm:"type:int;default:0;column:aff_quota"`           // 邀请剩余额度
-	AffHistoryQuota      int                        `json:"aff_history_quota" gorm:"type:int;default:0;column:aff_history"` // 邀请历史额度
-	InviterId            int                        `json:"inviter_id" gorm:"type:int;column:inviter_id;index"`
-	DeletedAt            gorm.DeletedAt             `gorm:"index"`
-	LinuxDOId            string                     `json:"linux_do_id" gorm:"column:linux_do_id;index"`
-	Setting              string                     `json:"setting" gorm:"type:text;column:setting"`
-	Remark               string                     `json:"remark,omitempty" gorm:"type:varchar(255)" validate:"max=255"`
-	StripeCustomer       string                     `json:"stripe_customer" gorm:"type:varchar(64);column:stripe_customer;index"`
-	CreatedAt            int64                      `json:"created_at" gorm:"autoCreateTime;column:created_at"`
-	LastLoginAt          int64                      `json:"last_login_at" gorm:"default:0;column:last_login_at"`
-	AuthVersion          int64                      `json:"-" gorm:"type:bigint;not null;default:1;column:auth_version"`
-	AdminPermissions     map[string]map[string]bool `json:"admin_permissions,omitempty" gorm:"-:all"`
-	QuotaTopup           int                        `json:"quota_topup" gorm:"type:bigint;not null;default:0;column:quota_topup"` // 余额分桶，仅由 user_balance.go 维护
-	QuotaAffRebate       int                        `json:"quota_aff_rebate" gorm:"type:bigint;not null;default:0;column:quota_aff_rebate"`
-	QuotaInviteBonus     int                        `json:"quota_invite_bonus" gorm:"type:bigint;not null;default:0;column:quota_invite_bonus"`
-	QuotaGift            int                        `json:"quota_gift" gorm:"type:bigint;not null;default:0;column:quota_gift"`
-	QuotaDebt            int                        `json:"quota_debt" gorm:"type:bigint;not null;default:0;column:quota_debt"` // quota = 各桶之和 + debt
+	signupGiftQuota      int            `gorm:"-:all"`
+	DisplayName          string         `json:"display_name" gorm:"index" validate:"max=20"`
+	Role                 int            `json:"role" gorm:"type:int;default:1"`   // admin, common
+	Status               int            `json:"status" gorm:"type:int;default:1"` // enabled, disabled
+	Email                string         `json:"email" gorm:"index" validate:"max=50"`
+	GitHubId             string         `json:"github_id" gorm:"column:github_id;index"`
+	DiscordId            string         `json:"discord_id" gorm:"column:discord_id;index"`
+	OidcId               string         `json:"oidc_id" gorm:"column:oidc_id;index"`
+	WeChatId             string         `json:"wechat_id" gorm:"column:wechat_id;index"`
+	TelegramId           string         `json:"telegram_id" gorm:"column:telegram_id;index"`
+	VerificationCode     string         `json:"verification_code" gorm:"-:all"`                         // this field is only for Email verification, don't save it to database!
+	AccessToken          *string        `json:"-" gorm:"type:char(32);column:access_token;uniqueIndex"` // Deprecated: 旧版面板访问令牌，仅在升级后的过渡期内使用；删除 users.access_token 列时一并移除。
+	AccessTokenCreatedAt *int64         `json:"-" gorm:"type:bigint;column:access_token_created_at"`    // Deprecated: 旧版面板访问令牌，仅在升级后的过渡期内使用；删除 users.access_token 列时一并移除。
+	Quota                int            `json:"quota" gorm:"type:int;default:0"`
+	UsedQuota            int            `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
+	RequestCount         int            `json:"request_count" gorm:"type:int;default:0;"`               // request number
+	Group                string         `json:"group" gorm:"type:varchar(64);default:'default'"`
+	AffCode              string         `json:"aff_code" gorm:"type:varchar(32);column:aff_code;uniqueIndex"`
+	AffCount             int            `json:"aff_count" gorm:"type:int;default:0;column:aff_count"`
+	AffQuota             int            `json:"aff_quota" gorm:"type:int;default:0;column:aff_quota"`           // 邀请剩余额度
+	AffHistoryQuota      int            `json:"aff_history_quota" gorm:"type:int;default:0;column:aff_history"` // 邀请历史额度
+	InviterId            int            `json:"inviter_id" gorm:"type:int;column:inviter_id;index"`
+	DeletedAt            gorm.DeletedAt `gorm:"index"`
+	LinuxDOId            string         `json:"linux_do_id" gorm:"column:linux_do_id;index"`
+	Setting              string         `json:"setting" gorm:"type:text;column:setting"`
+	Remark               string         `json:"remark,omitempty" gorm:"type:varchar(255)" validate:"max=255"`
+	StripeCustomer       string         `json:"stripe_customer" gorm:"type:varchar(64);column:stripe_customer;index"`
+	CreatedAt            int64          `json:"created_at" gorm:"autoCreateTime;column:created_at"`
+	LastLoginAt          int64          `json:"last_login_at" gorm:"default:0;column:last_login_at"`
+	AuthVersion          int64          `json:"-" gorm:"type:bigint;not null;default:1;column:auth_version"`
+	// Migrated with users, but only the dedicated credential projection may
+	// read or write these fields. Ordinary user updates must leave them alone.
+	SecondaryPasswordHash string                     `json:"-" gorm:"->:false;<-:false;type:varchar(256);not null;default:''"`
+	SecondaryMode         string                     `json:"-" gorm:"->:false;<-:false;type:varchar(24);not null;default:'any'"`
+	SecondaryFailures     int                        `json:"-" gorm:"->:false;<-:false;not null;default:0"`
+	SecondaryLockedUntil  int64                      `json:"-" gorm:"->:false;<-:false;not null;default:0"`
+	AdminPermissions      map[string]map[string]bool `json:"admin_permissions,omitempty" gorm:"-:all"`
+	QuotaTopup            int                        `json:"quota_topup" gorm:"type:bigint;not null;default:0;column:quota_topup"` // 余额分桶，仅由 user_balance.go 维护
+	QuotaAffRebate        int                        `json:"quota_aff_rebate" gorm:"type:bigint;not null;default:0;column:quota_aff_rebate"`
+	QuotaInviteBonus      int                        `json:"quota_invite_bonus" gorm:"type:bigint;not null;default:0;column:quota_invite_bonus"`
+	QuotaGift             int                        `json:"quota_gift" gorm:"type:bigint;not null;default:0;column:quota_gift"`
+	QuotaDebt             int                        `json:"quota_debt" gorm:"type:bigint;not null;default:0;column:quota_debt"` // quota = 各桶之和 + debt
 }
 
 func (user *User) ToBaseUser() *UserBase {
@@ -819,6 +825,9 @@ func (user *User) Update(updatePassword bool) error {
 func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool) error {
 	var err error
 	if updatePassword {
+		if err := checkDistinctLoginPassword(tx, user.Id, user.Password); err != nil {
+			return err
+		}
 		user.Password, err = common.HashAccountPassword(user.Password)
 		if err != nil {
 			return err
@@ -885,6 +894,9 @@ func (user *User) Edit(updatePassword bool) error {
 func (user *User) EditWithTx(tx *gorm.DB, updatePassword bool) error {
 	var err error
 	if updatePassword {
+		if err := checkDistinctLoginPassword(tx, user.Id, user.Password); err != nil {
+			return err
+		}
 		user.Password, err = common.HashAccountPassword(user.Password)
 		if err != nil {
 			return err
@@ -1229,6 +1241,9 @@ func ResetUserPasswordByEmail(email string, password string) error {
 		return err
 	}
 	if err = DB.Transaction(func(tx *gorm.DB) error {
+		if err := checkDistinctLoginPassword(tx, user.Id, password); err != nil {
+			return err
+		}
 		if _, err := IncrementUserAuthVersionWithTx(tx, user.Id); err != nil {
 			return err
 		}

@@ -54,9 +54,11 @@ var unavailableLogged sync.Map
 
 // fetchContext binds a fresh network budget to the instance running this hook.
 func fetchContext(ctx context.Context, plugin *jsplugin.LoadedPlugin, instance *request_plugin_setting.Instance) context.Context {
-	limits := request_plugin_setting.DefaultTimeouts()
+	var limits request_plugin_setting.FetchTimeouts
 	if instance.Timeouts != nil && instance.Timeouts.Valid() {
 		limits = *instance.Timeouts
+	} else {
+		limits = request_plugin_setting.DefaultTimeouts()
 	}
 	ctx = jsplugin.WithFetchTimeouts(ctx, time.Duration(limits.Single)*time.Second, time.Duration(limits.Total)*time.Second)
 	return jsplugin.WithFetcher(ctx, service.RequestPluginFetcher(plugin, instance.Config))
@@ -198,8 +200,11 @@ func newPlanOf(instances []request_plugin_setting.Instance) *Plan {
 			plan.unavailable[instance.Plugin] = loadErr
 			continue
 		}
-		plan.reports = plan.reports || slices.Contains(plugin.TransformHooks(), jsplugin.ReportHook)
-		plan.replies = plan.replies || slices.Contains(plugin.TransformHooks(), jsplugin.ReplyHook)
+		if !plan.reports || !plan.replies {
+			hooks := plugin.TransformHooks()
+			plan.reports = plan.reports || slices.Contains(hooks, jsplugin.ReportHook)
+			plan.replies = plan.replies || slices.Contains(hooks, jsplugin.ReplyHook)
+		}
 	}
 	return plan
 }
@@ -358,8 +363,15 @@ type Outcome struct {
 // Run runs call.Stage on the instances in scope. It stops at the first
 // rejection or failure of an instance whose plugin is not optional.
 func (p *Plan) Run(ctx context.Context, call Call) Outcome {
+	instances := p.scope(call.Stage, call.Group, call.Model, call.channelType(), call.Bound)
+	return p.runScoped(ctx, call, instances)
+}
+
+// runScoped reuses the instances selected for this stage before reading or
+// encoding the body. A new channel attempt must select its own instances.
+func (p *Plan) runScoped(ctx context.Context, call Call, instances []*request_plugin_setting.Instance) Outcome {
 	outcome := Outcome{Body: call.Body, Headers: call.Headers}
-	for _, instance := range p.scope(call.Stage, call.Group, call.Model, call.channelType(), call.Bound) {
+	for _, instance := range instances {
 		if call.Stage == StageIngress {
 			if call.Late && p.ingressRan[instance.ID] {
 				continue

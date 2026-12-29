@@ -2,6 +2,7 @@ package controller
 
 import (
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -17,26 +18,40 @@ import (
 func VerifyLogin(c *gin.Context) {
 	var request struct {
 		FlowToken string `json:"flow_token"`
-		Method    string `json:"method"`
-		Code      string `json:"code"`
+		service.VerificationInput
 	}
-	if common.DecodeJson(c.Request.Body, &request) != nil || request.FlowToken == "" || request.Code == "" {
+	if common.DecodeJson(c.Request.Body, &request) != nil || request.FlowToken == "" {
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
 	if request.Method == "" {
 		request.Method = service.VerificationMethodTwoFA
 	}
-	if request.Method != service.VerificationMethodTwoFA {
+	var result *service.LoginVerificationResult
+	var err error
+	switch request.Method {
+	case service.VerificationMethodTwoFA:
+		if request.Code == "" {
+			common.ApiErrorT(c, "Invalid parameters")
+			return
+		}
+		result, err = service.VerifyLoginCode(request.FlowToken, request.Code, c.ClientIP(), c.Request.UserAgent())
+	case service.VerificationMethodSecondaryPassword:
+		result, err = service.VerifyLoginSecondaryPassword(request.FlowToken, request.VerificationInput, c.ClientIP(), c.Request.UserAgent())
+		if errors.Is(err, service.ErrVerificationFailed) {
+			if flow, lookupErr := model.GetAuthFlow(request.FlowToken, model.AuthFlowMatch{Purpose: model.AuthFlowPurposeLoginVerification}); lookupErr == nil {
+				recordUserSecurityAudit(c, flow.UserId, "user.secondary_password_failed", map[string]any{"success": false, "scope": service.VerificationScopeLogin})
+			}
+		}
+	default:
 		writeSecurityOperationError(c, service.ErrProofMethod)
 		return
 	}
-	bundle, migration, err := service.VerifyLoginCode(request.FlowToken, request.Code, c.ClientIP(), c.Request.UserAgent())
 	if err != nil {
 		writeSecurityOperationError(c, err)
 		return
 	}
-	completeVerifiedLoginResponse(c, bundle, service.VerificationMethodTwoFA, migration)
+	completeVerifiedLoginResponse(c, result, request.Method)
 }
 
 func LoginPasskeyBegin(c *gin.Context) {
@@ -138,15 +153,21 @@ func LoginPasskeyFinish(c *gin.Context) {
 		writeSecurityOperationError(c, err)
 		return
 	}
-	bundle, migration, err := service.CompleteLoginVerification(request.FlowToken, verification, service.VerificationMethodPasskey, c.ClientIP(), c.Request.UserAgent())
+	result, err := service.CompleteLoginVerification(request.FlowToken, verification, service.VerificationMethodPasskey, c.ClientIP(), c.Request.UserAgent())
 	if err != nil {
 		writeSecurityOperationError(c, err)
 		return
 	}
-	completeVerifiedLoginResponse(c, bundle, service.VerificationMethodPasskey, migration)
+	completeVerifiedLoginResponse(c, result, service.VerificationMethodPasskey)
 }
 
-func completeVerifiedLoginResponse(c *gin.Context, bundle *service.AuthBundle, method string, migration *service.LegacyGitHubMigration) {
+func completeVerifiedLoginResponse(c *gin.Context, result *service.LoginVerificationResult, method string) {
+	if result.Next != nil {
+		setAuthNoStore(c)
+		common.ApiSuccess(c, result.Next)
+		return
+	}
+	bundle, migration := result.Bundle, result.Migration
 	identity, err := service.ParseAccessToken(bundle.AccessToken)
 	if err != nil {
 		writeAuthSessionError(c, err)

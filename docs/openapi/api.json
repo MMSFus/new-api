@@ -569,7 +569,7 @@
       "post": {
         "summary": "用户登录",
         "deprecated": false,
-        "description": "🔓 无需鉴权。签发新登录 Session 时可能返回 409 AUTH_SESSION_LIMIT 或 429 AUTH_SESSION_ISSUANCE_LIMIT。",
+        "description": "🔓 无需鉴权。返回下一步挑战或最终登录会话。收到 require_verification 时，使用新的 flow_token 继续验证。登录挑战自首次签发起有效期为 5 分钟。签发新登录 Session 时可能返回 409 AUTH_SESSION_LIMIT 或 429 AUTH_SESSION_ISSUANCE_LIMIT。",
         "tags": [
           "用户登陆注册"
         ],
@@ -625,6 +625,136 @@
             "Combination1243": []
           }
         ]
+      }
+    },
+    "/api/user/login/verify": {
+      "post": {
+        "summary": "提交登录验证",
+        "description": "按照 methods 选择当前步骤。启用密码传输加密时提交 password_encrypted 和 encryption_key_id。Passkey 使用专用接口。",
+        "tags": [
+          "安全验证"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "flow_token",
+                  "method"
+                ],
+                "properties": {
+                  "flow_token": {
+                    "type": "string"
+                  },
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "2fa",
+                      "secondary_password"
+                    ]
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string",
+                    "writeOnly": true,
+                    "description": "关闭密码传输加密时提交"
+                  },
+                  "password_encrypted": {
+                    "type": "string",
+                    "writeOnly": true
+                  },
+                  "encryption_key_id": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "返回下一步挑战或最终登录会话。收到 require_verification 时，使用新的 flow_token 继续验证。登录挑战自首次签发起有效期为 5 分钟。"
+          }
+        }
+      }
+    },
+    "/api/user/login/passkey/begin": {
+      "post": {
+        "summary": "开始登录阶段的 Passkey 验证",
+        "description": "登录阶段使用父挑战的 flow_token。",
+        "tags": [
+          "安全验证"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "flow_token"
+                ],
+                "properties": {
+                  "flow_token": {
+                    "type": "string"
+                  },
+                  "rp_id": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "返回 Passkey 子挑战的 flow_token 与 options。"
+          }
+        }
+      }
+    },
+    "/api/user/login/passkey/finish": {
+      "post": {
+        "summary": "完成登录阶段的 Passkey 验证",
+        "description": "登录阶段使用父挑战的 flow_token。",
+        "tags": [
+          "安全验证"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "flow_token",
+                  "passkey_flow_token",
+                  "credential"
+                ],
+                "properties": {
+                  "flow_token": {
+                    "type": "string"
+                  },
+                  "passkey_flow_token": {
+                    "type": "string"
+                  },
+                  "credential": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "返回下一步挑战或最终登录会话。收到 require_verification 时，使用新的 flow_token 继续验证。登录挑战自首次签发起有效期为 5 分钟。"
+          }
+        }
       }
     },
     "/api/user/login/2fa": {
@@ -880,7 +1010,7 @@
       "post": {
         "summary": "完成Passkey登录",
         "deprecated": false,
-        "description": "🔓 无需鉴权。签发新登录 Session 时可能返回 409 AUTH_SESSION_LIMIT 或 429 AUTH_SESSION_ISSUANCE_LIMIT。",
+        "description": "🔓 无需鉴权。返回下一步挑战或最终登录会话。收到 require_verification 时，使用新的 flow_token 继续验证。登录挑战自首次签发起有效期为 5 分钟。签发新登录 Session 时可能返回 409 AUTH_SESSION_LIMIT 或 429 AUTH_SESSION_ISSUANCE_LIMIT。",
         "tags": [
           "用户登陆注册"
         ],
@@ -1587,7 +1717,7 @@
       "post": {
         "summary": "开始验证Passkey",
         "deprecated": false,
-        "description": "🔐 需要登录（User权限）",
+        "description": "需要登录。若 Passkey 是第二步，在开始和完成时都提交相同的 step_token。若是第一步，完成后按 next 继续验证。",
         "tags": [
           "用户管理"
         ],
@@ -1612,7 +1742,7 @@
       "post": {
         "summary": "完成验证Passkey",
         "deprecated": false,
-        "description": "🔐 需要登录（User权限）",
+        "description": "需要登录。若 Passkey 是第二步，在开始和完成时都提交相同的 step_token。若是第一步，完成后按 next 继续验证。",
         "tags": [
           "用户管理"
         ],
@@ -2388,6 +2518,87 @@
         ]
       }
     },
+    "/api/user/secondary-password": {
+      "get": {
+        "summary": "获取二级密码设置",
+        "description": "仅限当前浏览器登录会话。",
+        "tags": [
+          "安全验证"
+        ],
+        "responses": {
+          "200": {
+            "description": "返回 enabled、mode、locked 和 password_encryption_enabled。"
+          }
+        }
+      },
+      "post": {
+        "summary": "管理当前用户的二级密码",
+        "description": "仅限浏览器会话。先按当前策略获取与 scope 匹配的一次性凭证。setup 和 change 提交新密码及模式，mode 仅调整验证顺序，disable 清除二级密码。新密码为 8 至 128 个字符，必须与登录密码不同。启用加密时使用 password_encrypted 和 encryption_key_id。连续失败 5 次后锁定 5 分钟。",
+        "tags": [
+          "安全验证"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "scope"
+                ],
+                "properties": {
+                  "scope": {
+                    "type": "string",
+                    "enum": [
+                      "secondary_password.setup",
+                      "secondary_password.change",
+                      "secondary_password.mode",
+                      "secondary_password.disable"
+                    ]
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "any",
+                      "factor_first",
+                      "password_first"
+                    ],
+                    "description": "any 允许从已启用方式中任选一种。factor_first 先用两步验证或 Passkey，再输入二级密码。password_first 顺序相反。两段模式至少保留一种可用的两步验证或 Passkey。"
+                  },
+                  "password": {
+                    "type": "string",
+                    "writeOnly": true,
+                    "description": "关闭密码传输加密时提交"
+                  },
+                  "password_encrypted": {
+                    "type": "string",
+                    "writeOnly": true
+                  },
+                  "encryption_key_id": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功后返回更新的会话信息，原认证版本失效。"
+          }
+        },
+        "parameters": [
+          {
+            "name": "X-Security-Proof",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
     "/api/user/2fa/status": {
       "get": {
         "summary": "获取2FA状态",
@@ -2566,11 +2777,83 @@
         ]
       }
     },
+    "/api/verify/methods": {
+      "get": {
+        "summary": "获取敏感操作的验证方式",
+        "tags": [
+          "安全验证"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "scope",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "methods 仅列出当前步骤。two_steps 为 true 表示需完成两步。管理员操作按当前管理员的策略验证。"
+          }
+        }
+      }
+    },
     "/api/verify": {
       "post": {
         "summary": "通用安全验证",
         "deprecated": false,
-        "description": "🔐 需要登录（User权限）",
+        "description": "按操作提交 scope 和 context。两段验证的第一步返回 next，不签发 proof_token。60 秒内携带相同操作、目标和 next.flow_token 作为 step_token 完成第二步。Passkey 在 begin 和 finish 均提交相同的 step_token。最终 proof_token 仅可用于一次匹配的操作。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "method",
+                  "scope"
+                ],
+                "properties": {
+                  "scope": {
+                    "type": "string"
+                  },
+                  "context": {
+                    "type": "object"
+                  },
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "2fa",
+                      "password",
+                      "secondary_password"
+                    ]
+                  },
+                  "step_token": {
+                    "type": "string",
+                    "description": "第二步使用第一步返回的 next.flow_token。"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string",
+                    "writeOnly": true,
+                    "description": "关闭密码传输加密时提交"
+                  },
+                  "password_encrypted": {
+                    "type": "string",
+                    "writeOnly": true
+                  },
+                  "encryption_key_id": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
         "tags": [
           "安全验证"
         ],

@@ -10,14 +10,17 @@ import (
 // UserVerificationState is an authoritative, credential-free projection for
 // choosing an authentication method. Loading it never fetches credential secrets.
 type UserVerificationState struct {
-	UserID      int
-	Status      int
-	Role        int
-	AuthVersion int64
-	HasPassword bool
-	HasTwoFA    bool
-	TwoFALocked bool
-	HasPasskey  bool
+	UserID               int
+	Status               int
+	Role                 int
+	AuthVersion          int64
+	HasPassword          bool
+	HasTwoFA             bool
+	TwoFALocked          bool
+	HasPasskey           bool
+	HasSecondaryPassword bool
+	SecondaryLocked      bool
+	SecondaryMode        string
 }
 
 func GetUserVerificationState(userID int) (*UserVerificationState, error) {
@@ -28,12 +31,16 @@ func getUserVerificationState(tx *gorm.DB, userID int, forUpdate bool) (*UserVer
 	if userID <= 0 {
 		return nil, ErrUserSessionInvalid
 	}
+	now := time.Now()
 	var state UserVerificationState
 	query := tx.Model(&User{}).Select(
 		"id AS user_id, status, role, auth_version, CASE WHEN password <> '' THEN 1 ELSE 0 END AS has_password, "+
+			"secondary_mode, CASE WHEN secondary_password_hash <> '' THEN 1 ELSE 0 END AS has_secondary_password, "+
+			"CASE WHEN secondary_locked_until > ? THEN 1 ELSE 0 END AS secondary_locked, "+
 			"EXISTS (?) AS has_two_fa, EXISTS (?) AS two_fa_locked, EXISTS (?) AS has_passkey",
+		now.Unix(),
 		tx.Model(&TwoFA{}).Select("1").Where("user_id = ? AND is_enabled = ?", userID, true),
-		tx.Model(&TwoFA{}).Select("1").Where("user_id = ? AND is_enabled = ? AND locked_until > ?", userID, true, time.Now()),
+		tx.Model(&TwoFA{}).Select("1").Where("user_id = ? AND is_enabled = ? AND locked_until > ?", userID, true, now),
 		tx.Model(&PasskeyCredential{}).Select("1").Where("user_id = ?", userID),
 	).Where("id = ?", userID)
 	if forUpdate {

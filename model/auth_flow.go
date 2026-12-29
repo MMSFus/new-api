@@ -145,6 +145,21 @@ func authFlowTokenHash(token string) string {
 	return common.GenerateHMACWithKey([]byte("auth-flow-v1:"+common.SessionSecret), token)
 }
 
+// AdvanceLoginFlow atomically exchanges a successful first step for a fresh
+// single-use token. The new challenge inherits the original deadline.
+func AdvanceLoginFlow(token string, previous *AuthFlow, payload string) (string, error) {
+	var next string
+	_, err := ConsumeAuthFlowWithAction(token, AuthFlowMatch{Purpose: AuthFlowPurposeLoginVerification, UserId: previous.UserId}, func(tx *gorm.DB, flow *AuthFlow) error {
+		if flow.Id != previous.Id || flow.Payload != previous.Payload {
+			return ErrAuthFlowInvalid
+		}
+		var err error
+		next, _, err = createAuthFlowWithTx(tx, AuthFlowCreate{Purpose: flow.Purpose, UserId: flow.UserId, Payload: payload, ExpiresAt: flow.ExpiresAt})
+		return err
+	})
+	return next, err
+}
+
 func CreateAuthFlow(input AuthFlowCreate) (string, *AuthFlow, error) {
 	return createAuthFlowWithTx(DB, input)
 }

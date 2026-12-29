@@ -135,6 +135,8 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.PUT("/setting", controller.UpdateUserSetting)
 
 				// 2FA routes
+				selfRoute.GET("/secondary-password", middleware.DisableCache(), controller.SecondaryPasswordStatus)
+				selfRoute.POST("/secondary-password", middleware.UserCriticalRateLimit("security-verification"), middleware.DisableCache(), controller.SetSecondaryPassword)
 				selfRoute.GET("/2fa/status", controller.Get2FAStatus)
 				selfRoute.POST("/2fa/setup", middleware.UserCriticalRateLimit("security-verification"), middleware.DisableCache(), controller.Setup2FA)
 				selfRoute.POST("/2fa/enable", middleware.UserCriticalRateLimit("security-verification"), middleware.DisableCache(), controller.Enable2FA)

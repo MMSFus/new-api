@@ -7,6 +7,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -17,6 +18,8 @@ import (
 // tables for one test and restores the previous settings afterwards.
 func useGroupRateLimitSettings(t *testing.T, legacy, global, private string) {
 	t.Helper()
+	// Rejected requests render a localized response even in standalone tests.
+	require.NoError(t, i18n.Init())
 	prevEnabled := setting.ModelRequestRateLimitEnabled
 	prevDuration := setting.ModelRequestRateLimitDurationMinutes
 	prevCount := setting.ModelRequestRateLimitCount

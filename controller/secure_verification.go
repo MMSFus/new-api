@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
@@ -56,7 +57,7 @@ func writeSecurityOperationError(c *gin.Context, err error) {
 	case errors.Is(err, model.ErrEmailBindingResendWait):
 		status = http.StatusTooManyRequests
 		code, message = "EMAIL_BINDING_RESEND_WAIT", err.Error()
-	case errors.Is(err, common.ErrAccountPasswordLength), errors.Is(err, common.ErrAccountPasswordSame), errors.Is(err, common.ErrPasswordLegacyLimit):
+	case errors.Is(err, model.ErrSecondaryModeInvalid), errors.Is(err, model.ErrSecondaryFactorRequired), errors.Is(err, model.ErrSecondaryPasswordSame), errors.Is(err, common.ErrAccountPasswordLength), errors.Is(err, common.ErrAccountPasswordSame), errors.Is(err, common.ErrPasswordLegacyLimit):
 		code, message = "PASSWORD_POLICY_REJECTED", err.Error()
 	case errors.Is(err, model.ErrCurrentPasswordInvalid):
 		code, message = "CURRENT_PASSWORD_INVALID", err.Error()
@@ -154,6 +155,74 @@ func requireAdminUserProof(c *gin.Context, scope string, context any) *model.Aut
 	return middleware.RequireSecurityProof(c, service.VerificationOperation{Scope: scope, Context: payload})
 }
 
+// SecondaryPasswordStatus never exposes a credential or the failure counter.
+func SecondaryPasswordStatus(c *gin.Context) {
+	state, err := model.GetUserVerificationState(c.GetInt("id"))
+	if err != nil {
+		writeSecurityOperationError(c, err)
+		return
+	}
+	common.ApiSuccess(c, gin.H{"enabled": state.HasSecondaryPassword, "mode": state.SecondaryMode, "locked": state.SecondaryLocked, "password_encryption_enabled": common.PasswordLoginEncryptionEnabled})
+}
+
+// SetSecondaryPassword consumes a scope-specific authorization before changing
+// credentials or policy. The current browser receives the new session version.
+func SetSecondaryPassword(c *gin.Context) {
+	var req struct {
+		service.VerificationInput
+		Mode string `json:"mode"`
+	}
+	if common.DecodeJson(c.Request.Body, &req) != nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	var value *string
+	switch req.Scope {
+	case service.VerificationScopeSecondarySetup, service.VerificationScopeSecondaryChange:
+		password, err := req.SubmittedPassword()
+		if err != nil {
+			writeSecurityOperationError(c, err)
+			return
+		}
+		if err := common.ValidateNewAccountPassword(password); err != nil {
+			writeSecurityOperationError(c, err)
+			return
+		}
+		value = &password
+	case service.VerificationScopeSecondaryMode:
+	case service.VerificationScopeSecondaryDisable:
+		value = new(string)
+		req.Mode = model.SecondaryAny
+	default:
+		writeSecurityOperationError(c, service.ErrProofScope)
+		return
+	}
+	authorization := middleware.RequireSecurityProof(c, service.VerificationOperation{Scope: req.Scope})
+	if authorization == nil {
+		return
+	}
+	identity := authorization.AuthSessionIdentity
+	user, err := model.GetSelfUserById(identity.UserID)
+	if err != nil {
+		writeSecurityOperationError(c, err)
+		return
+	}
+	if err := model.UpdateSecondaryPassword(identity, value, req.Mode, req.Scope != service.VerificationScopeSecondarySetup, system_setting.PasskeySettingsSnapshot().Enabled); err != nil {
+		writeSecurityOperationError(c, err)
+		return
+	}
+	bundle, err := service.AdvanceCurrentSessionToUserVersion(identity, "secondary_password_updated")
+	if err != nil {
+		writeSecurityOperationError(c, err)
+		return
+	}
+	failed := service.NotifyAccountSecurityChange(service.AccountMailLanguage(c, user.Id), user.Email, i18n.MsgSecurityEventSecondaryUpdated) != nil
+	recordUserSecurityAudit(c, user.Id, "user."+req.Scope, map[string]any{"mode": req.Mode, "verification_method": authorization.Method, "notification_failed": failed})
+	data := authRotationData(bundle)
+	data["notification_warning"] = failed
+	common.ApiSuccess(c, data)
+}
+
 func UniversalVerify(c *gin.Context) {
 	identity, ok := middleware.GetStepUpIdentity(c)
 	if !ok {
@@ -167,9 +236,20 @@ func UniversalVerify(c *gin.Context) {
 	}
 	proof, err := service.VerifySecurityInput(identity, request)
 	if err != nil {
+		if request.Method == service.VerificationMethodSecondaryPassword {
+			recordUserSecurityAudit(c, identity.UserID, "user.secondary_password_failed", map[string]any{"success": false})
+		}
 		writeSecurityOperationError(c, err)
 		return
 	}
-	recordUserSecurityAudit(c, identity.UserID, "user.security_verify", map[string]any{"method": proof.Method, "scope": proof.Scope})
+	writeVerificationResult(c, identity.UserID, proof)
+}
+
+func writeVerificationResult(c *gin.Context, userID int, proof *service.SecurityProof) {
+	action := "user.security_verify"
+	if proof.Next != nil {
+		action = "user.security_verify_step"
+	}
+	recordUserSecurityAudit(c, userID, action, map[string]any{"method": proof.Method, "scope": proof.Scope})
 	common.ApiSuccess(c, proof)
 }

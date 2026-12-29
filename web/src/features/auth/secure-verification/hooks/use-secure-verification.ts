@@ -25,6 +25,7 @@ import type { PasskeyDomains } from '../../passkey/assertion'
 import {
   checkVerificationMethods,
   getLoginVerificationRequirements,
+  isLoginChallenge,
   verify,
   verifyLogin,
 } from '../api'
@@ -68,8 +69,9 @@ function verificationReducer(
         case '2fa':
           input = { method: '2fa', code: '' }
           break
+        case 'secondary_password':
         case 'password':
-          input = { method: 'password', password: '' }
+          input = { method: preferred.method, password: '' }
           break
         case 'passkey':
           input = { method: 'passkey' }
@@ -101,8 +103,11 @@ function verificationReducer(
     case 'submit': {
       if (state.phase !== 'ready') return state
       let input = state.input
-      if (input?.method === 'password') {
-        input = { method: 'password', password: '' }
+      if (
+        input?.method === 'password' ||
+        input?.method === 'secondary_password'
+      ) {
+        input = { method: input.method, password: '' }
       }
       if (input?.method === '2fa') input = { method: '2fa', code: '' }
       return { ...state, phase: 'verifying', input, error: undefined }
@@ -129,6 +134,7 @@ type PendingVerification = PendingVerificationBase &
         request: RequestVerificationOptions
         resolve: (proof: SecurityProof | null) => void
         initialPassword?: string
+        next?: LoginChallenge
       }
     | {
         kind: 'login'
@@ -160,16 +166,25 @@ export function useSecureVerification() {
   const loadRequirements = useCallback(async (current: PendingVerification) => {
     dispatch({ type: 'loading', request: current.request })
     try {
-      const requirements =
-        current.kind === 'login'
-          ? await getLoginVerificationRequirements(
-              current.request.challenge,
-              current.controller.signal
-            )
-          : await checkVerificationMethods(
-              current.request.scope,
-              current.controller.signal
-            )
+      const signal = current.controller.signal
+      let requirements: VerificationRequirements
+      if (current.kind === 'login') {
+        requirements = await getLoginVerificationRequirements(
+          current.request.challenge,
+          signal
+        )
+      } else if (current.next) {
+        requirements = await getLoginVerificationRequirements(
+          current.next,
+          signal,
+          current.request.scope
+        )
+      } else {
+        requirements = await checkVerificationMethods(
+          current.request.scope,
+          signal
+        )
+      }
       if (pending.current !== current) return
       const initialPassword = current.initialPassword
       current.initialPassword = undefined
@@ -188,6 +203,9 @@ export function useSecureVerification() {
             current.controller.signal
           )
           if (pending.current !== current) return
+          if ('next' in proof) {
+            throw new AuthOperationError('Verification proof was not returned')
+          }
           pending.current = null
           dispatch({ type: 'reset' })
           current.resolve(proof)
@@ -212,6 +230,9 @@ export function useSecureVerification() {
           current.controller.signal
         )
         if (pending.current !== current) return
+        if ('next' in proof) {
+          throw new AuthOperationError('Verification proof was not returned')
+        }
         pending.current = null
         dispatch({ type: 'reset' })
         current.resolve(proof)
@@ -301,6 +322,12 @@ export function useSecureVerification() {
             }
           )
           if (pending.current !== current) return
+          if (isLoginChallenge(bundle)) {
+            current.request = { ...current.request, challenge: bundle }
+            setPasskeyDomains(null)
+            await loadRequirements(current)
+            return
+          }
           current.resolve(bundle)
         } else {
           const proof = await verify(
@@ -310,9 +337,16 @@ export function useSecureVerification() {
             current.controller.signal,
             (domains) => {
               if (pending.current === current) setPasskeyDomains(domains)
-            }
+            },
+            current.next?.flow_token
           )
           if (pending.current !== current) return
+          if ('next' in proof) {
+            current.next = proof.next
+            setPasskeyDomains(null)
+            await loadRequirements(current)
+            return
+          }
           current.resolve(proof)
         }
         pending.current = null
@@ -329,7 +363,7 @@ export function useSecureVerification() {
         current.submitting = false
       }
     },
-    [cancel, state]
+    [cancel, state, loadRequirements]
   )
 
   const retry = useCallback(() => {

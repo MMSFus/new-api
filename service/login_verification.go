@@ -11,10 +11,12 @@ import (
 const LoginVerificationTTL = 5 * time.Minute
 
 type LoginChallenge struct {
-	RequireVerification bool                       `json:"require_verification"`
-	FlowToken           string                     `json:"flow_token"`
-	ExpiresAt           int64                      `json:"expires_at"`
-	Methods             []VerificationMethodOption `json:"methods"`
+	Step                      int                        `json:"step,omitempty"`
+	RequireVerification       bool                       `json:"require_verification"`
+	PasswordEncryptionEnabled bool                       `json:"password_encryption_enabled,omitempty"`
+	FlowToken                 string                     `json:"flow_token"`
+	ExpiresAt                 int64                      `json:"expires_at"`
+	Methods                   []VerificationMethodOption `json:"methods"`
 }
 
 // LegacyGitHubMigration is a GitHub binding rewrite from the stored login name
@@ -27,6 +29,7 @@ type LegacyGitHubMigration struct {
 
 // loginFlowPayload stays comparable; completion compares it with the bound copy.
 type loginFlowPayload struct {
+	FirstMethod string `json:"first_method,omitempty"`
 	AuthVersion int64  `json:"auth_version"`
 	LoginMethod string `json:"login_method"`
 	// The GitHub binding rewrite waiting for this verification, if any.
@@ -53,7 +56,7 @@ func StartLoginVerification(user *model.User, loginMethod string, migration *Leg
 	if state.Status != common.UserStatusEnabled || state.AuthVersion != user.AuthVersion {
 		return nil, model.ErrUserSessionInactive
 	}
-	methods, err := securityVerificationPolicy(VerificationScopeLogin, *state)
+	methods, next, err := verificationSteps(VerificationScopeLogin, *state)
 	if err != nil || len(methods) == 0 {
 		if err == nil && migration != nil {
 			// The rewrite is written only after a verification, so a login that
@@ -62,6 +65,26 @@ func StartLoginVerification(user *model.User, loginMethod string, migration *Leg
 		}
 		return nil, err
 	}
+	payload := loginFlowPayload{AuthVersion: state.AuthVersion, LoginMethod: loginMethod}
+	step := 0
+	if len(next) > 0 {
+		step = 1
+	}
+	// A verified discoverable credential can count as the first step only when
+	// the order permits it. Otherwise request a fresh assertion after the password.
+	if loginMethod == VerificationMethodPasskey {
+		if len(next) == 0 {
+			return nil, nil
+		}
+		if state.SecondaryMode == model.SecondaryFactorFirst {
+			if err := requireAvailableMethod(methods, VerificationMethodPasskey); err != nil {
+				return nil, err
+			}
+			payload.FirstMethod = VerificationMethodPasskey
+			methods = next
+			step = 2
+		}
+	}
 	available := false
 	for _, method := range methods {
 		available = available || method.Available
@@ -69,7 +92,6 @@ func StartLoginVerification(user *model.User, loginMethod string, migration *Leg
 	if !available {
 		return nil, ErrVerificationUnavailable
 	}
-	payload := loginFlowPayload{AuthVersion: state.AuthVersion, LoginMethod: loginMethod}
 	if migration != nil {
 		payload.PendingGitHubID, payload.PendingGitHubLegacyID = migration.GitHubID, migration.LegacyID
 	}
@@ -85,7 +107,8 @@ func StartLoginVerification(user *model.User, loginMethod string, migration *Leg
 	if err != nil {
 		return nil, err
 	}
-	return &LoginChallenge{RequireVerification: true, FlowToken: token, ExpiresAt: expiresAt.Unix(), Methods: methods}, nil
+	return &LoginChallenge{Step: step, RequireVerification: true, FlowToken: token, ExpiresAt: expiresAt.Unix(), Methods: methods,
+		PasswordEncryptionEnabled: state.HasSecondaryPassword && common.PasswordLoginEncryptionEnabled}, nil
 }
 
 func RequireLoginVerification(token, method string) (*LoginVerification, error) {
@@ -104,40 +127,56 @@ func RequireLoginVerification(token, method string) (*LoginVerification, error) 
 	if state.Status != common.UserStatusEnabled || state.AuthVersion != payload.AuthVersion {
 		return nil, model.ErrUserSessionInactive
 	}
-	if err := requireLoginVerificationMethod(state, method); err != nil {
+	if _, err := loginStep(state, payload.FirstMethod, method); err != nil {
 		return nil, err
 	}
 	return &LoginVerification{Flow: flow, State: state, payload: payload}, nil
 }
 
-func requireLoginVerificationMethod(state *model.UserVerificationState, method string) error {
-	methods, err := securityVerificationPolicy(VerificationScopeLogin, *state)
+// loginStep returns the methods still required after this ceremony.
+func loginStep(state *model.UserVerificationState, previous, method string) ([]VerificationMethodOption, error) {
+	first, second, err := verificationSteps(VerificationScopeLogin, *state)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, option := range methods {
-		if option.Method != method {
-			continue
+	if previous != "" {
+		if err := requireAvailableMethod(first, previous); err != nil {
+			return nil, err
 		}
-		if !option.Available {
-			return ErrVerificationUnavailable
-		}
-		return nil
+		return nil, requireAvailableMethod(second, method)
 	}
-	return ErrProofMethod
+	return second, requireAvailableMethod(first, method)
 }
 
-func VerifyLoginCode(token, code, ip, userAgent string) (*AuthBundle, *LegacyGitHubMigration, error) {
+type LoginVerificationResult struct {
+	Next      *LoginChallenge
+	Bundle    *AuthBundle
+	Migration *LegacyGitHubMigration
+}
+
+// VerifyLoginSecondaryPassword accepts only a pending primary-authenticated flow.
+func VerifyLoginSecondaryPassword(token string, input VerificationInput, ip, userAgent string) (*LoginVerificationResult, error) {
+	verification, err := RequireLoginVerification(token, VerificationMethodSecondaryPassword)
+	if err != nil {
+		return nil, err
+	}
+	if err := verifySecondaryPassword(verification.State.UserID, verification.State.AuthVersion, input); err != nil {
+		return nil, err
+	}
+	return CompleteLoginVerification(token, verification, VerificationMethodSecondaryPassword, ip, userAgent)
+}
+
+func VerifyLoginCode(token, code, ip, userAgent string) (*LoginVerificationResult, error) {
 	verification, err := RequireLoginVerification(token, VerificationMethodTwoFA)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	twoFA, err := model.GetTwoFAByUserId(verification.State.UserID)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if err := VerifyTwoFactorCode(twoFA, code); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	return CompleteLoginVerification(token, verification, VerificationMethodTwoFA, ip, userAgent)
 }
@@ -147,13 +186,30 @@ func VerifyLoginCode(token, code, ip, userAgent string) (*AuthBundle, *LegacyGit
 // session atomically; a different request cannot reuse this authorization. The
 // returned migration is non-nil when the flow's pending GitHub binding rewrite
 // was written together with the session.
-func CompleteLoginVerification(token string, verification *LoginVerification, method, ip, userAgent string) (*AuthBundle, *LegacyGitHubMigration, error) {
+func CompleteLoginVerification(token string, verification *LoginVerification, method, ip, userAgent string) (*LoginVerificationResult, error) {
 	if verification == nil || verification.Flow == nil || verification.State == nil {
-		return nil, nil, model.ErrAuthFlowInvalid
+		return nil, model.ErrAuthFlowInvalid
+	}
+	remaining, err := loginStep(verification.State, verification.payload.FirstMethod, method)
+	if err != nil {
+		return nil, err
+	}
+	if len(remaining) > 0 {
+		payload := verification.payload
+		payload.FirstMethod = method
+		encoded, err := common.Marshal(payload)
+		if err != nil {
+			return nil, err
+		}
+		next, err := model.AdvanceLoginFlow(token, verification.Flow, string(encoded))
+		if err != nil {
+			return nil, err
+		}
+		return &LoginVerificationResult{Next: &LoginChallenge{Step: 2, RequireVerification: true, FlowToken: next, ExpiresAt: verification.Flow.ExpiresAt.Unix(), Methods: remaining, PasswordEncryptionEnabled: common.PasswordLoginEncryptionEnabled}}, nil
 	}
 	session, refreshSecret, err := newLoginSession(verification.State.UserID, verification.payload.AuthVersion, verification.payload.LoginMethod, ip, userAgent)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	var migration *LegacyGitHubMigration
 	if err := model.CreateUserSessionFromLoginFlow(token, session, func(tx *gorm.DB, flow *model.AuthFlow, state *model.UserVerificationState) error {
@@ -161,7 +217,11 @@ func CompleteLoginVerification(token string, verification *LoginVerification, me
 		if flow.Id != verification.Flow.Id || common.UnmarshalJsonStr(flow.Payload, &payload) != nil || payload != verification.payload {
 			return model.ErrAuthFlowInvalid
 		}
-		if err := requireLoginVerificationMethod(state, method); err != nil {
+		remaining, err := loginStep(state, payload.FirstMethod, method)
+		if len(remaining) > 0 {
+			return ErrProofMethod
+		}
+		if err != nil {
 			return err
 		}
 		if payload.PendingGitHubID == "" {
@@ -178,12 +238,12 @@ func CompleteLoginVerification(token string, verification *LoginVerification, me
 		}
 		return nil
 	}); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	bundle, err := issueAuthBundle(session, session.SID+"."+refreshSecret, true)
 	if err != nil {
 		_, _ = model.RevokeUserSession(session.UserID, session.SID, "token_issue_failed")
-		return nil, nil, err
+		return nil, err
 	}
-	return bundle, migration, nil
+	return &LoginVerificationResult{Bundle: bundle, Migration: migration}, nil
 }

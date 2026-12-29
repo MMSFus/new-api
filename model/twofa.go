@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 
 	"gorm.io/gorm"
 )
@@ -252,6 +253,13 @@ func disableTwoFAWithAuthVersion(userId int, identity *AuthSessionIdentity) erro
 			}
 		} else if err := lockForUpdate(tx).Select("id").First(&User{}, userId).Error; err != nil {
 			return err
+		}
+		state, err := getUserVerificationState(tx, userId, false)
+		if err != nil {
+			return err
+		}
+		if state.HasSecondaryPassword && state.SecondaryMode != SecondaryAny && (!state.HasPasskey || !system_setting.PasskeySettingsSnapshot().Enabled) {
+			return ErrSecondaryFactorRequired
 		}
 		var twoFA TwoFA
 		if err := lockForUpdate(tx).Where("user_id = ? AND is_enabled = ?", userId, true).First(&twoFA).Error; err != nil {

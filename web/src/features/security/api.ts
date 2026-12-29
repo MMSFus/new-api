@@ -16,7 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { TwoFAStatus } from '@/features/profile/types'
+import { encryptPassword } from '@/features/auth/lib/password-encryption'
+import type {
+  AccountSecurityResult,
+  TwoFAStatus,
+} from '@/features/profile/types'
 import type { PermissionResourceDef } from '@/lib/admin-permissions'
 import { api } from '@/lib/api'
 import {
@@ -213,6 +217,57 @@ export function enable2FA(
         signal,
         acceptAuthRotation: true,
         singleUseAuthorization: true,
+      }
+    )
+  )
+}
+
+export type SecondaryMode = 'any' | 'password_first' | 'factor_first'
+export type SecondaryAction = 'setup' | 'change' | 'mode' | 'disable'
+export interface SecondaryStatus {
+  enabled: boolean
+  mode: SecondaryMode
+  locked: boolean
+  password_encryption_enabled: boolean
+}
+
+export function getSecondaryStatus(
+  signal: AbortSignal
+): Promise<SecondaryStatus> {
+  return authResult(
+    api.get('/api/user/secondary-password', {
+      ...authRequestOptions,
+      disableDuplicate: true,
+      signal,
+    })
+  )
+}
+
+export async function updateSecondaryPassword(
+  action: SecondaryAction,
+  mode: SecondaryMode,
+  password: string,
+  encrypted: boolean,
+  proof: string,
+  signal: AbortSignal
+): Promise<AccountSecurityResult> {
+  let credentials: Record<string, string> = {}
+  if (action === 'setup' || action === 'change') {
+    credentials = encrypted
+      ? { ...(await encryptPassword(password)) }
+      : { password }
+  }
+  signal.throwIfAborted()
+  return authResult(
+    api.post(
+      '/api/user/secondary-password',
+      { scope: `secondary_password.${action}`, mode, ...credentials },
+      {
+        ...authRequestOptions,
+        signal,
+        acceptAuthRotation: true,
+        singleUseAuthorization: true,
+        headers: { 'X-Security-Proof': proof },
       }
     )
   )

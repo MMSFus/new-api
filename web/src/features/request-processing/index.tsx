@@ -96,6 +96,7 @@ export function RequestProcessing() {
   const pluginsQuery = useQuery({
     queryKey: REQUEST_PLUGIN_OPTIONS_QUERY_KEY,
     queryFn: listRequestPluginOptions,
+    meta: { errorToast: false },
   })
   const groupsQuery = useQuery({
     queryKey: ['groups'],
@@ -131,6 +132,8 @@ export function RequestProcessing() {
   const groups = groupsQuery.data?.data ?? []
   const models = modelsQuery.data?.data ?? []
   const busy = listMutation.isPending || editorMutation.isPending
+  // The editor initializes its draft from the plugin schema only when it opens.
+  const canEdit = !busy && instancesQuery.isSuccess && pluginsQuery.isSuccess
 
   const move = (index: number, offset: -1 | 1) => {
     const next = [...instances]
@@ -250,7 +253,7 @@ export function RequestProcessing() {
                             variant='link'
                             size='sm'
                             className='h-auto p-0'
-                            disabled={busy}
+                            disabled={!canEdit}
                             onClick={() => openEditor(instance)}
                           >
                             <Badge variant='warning'>
@@ -294,7 +297,7 @@ export function RequestProcessing() {
                       <Button
                         variant='ghost'
                         size='icon-sm'
-                        disabled={busy}
+                        disabled={!canEdit}
                         aria-label={t('Edit {{name}}', { name: instance.name })}
                         onClick={() => openEditor(instance)}
                       >
@@ -351,10 +354,7 @@ export function RequestProcessing() {
             <Play aria-hidden='true' />
             {t('Dry run')}
           </Button>
-          <Button
-            disabled={!instancesQuery.isSuccess || busy}
-            onClick={() => openEditor('new')}
-          >
+          <Button disabled={!canEdit} onClick={() => openEditor('new')}>
             <Plus aria-hidden='true' />
             {t('Add')}
           </Button>
@@ -366,6 +366,13 @@ export function RequestProcessing() {
                 "Instances run from top to bottom. Those for all requests run first, then those for the request's group, then those a channel adds."
               )}
             </p>
+            {pluginsQuery.isError && (
+              <ErrorState
+                className='min-h-0'
+                title={t('Failed to load plugins')}
+                onRetry={() => void pluginsQuery.refetch()}
+              />
+            )}
             {content}
           </div>
         </SectionPageLayout.Content>

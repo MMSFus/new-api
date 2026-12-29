@@ -40,5 +40,5 @@ func FinishOAuthVerification(identity AuthIdentity, provider, actualUserID strin
 	if actualUserID == "" || actualUserID != expectedUserID || actualUserID != flow.ProviderUserID {
 		return nil, ErrOAuthAccountMismatch
 	}
-	return CompleteSecurityVerification(identity, VerificationBinding{Scope: flow.Scope, ContextHash: flow.ContextHash}, VerificationMethodOAuth)
+	return CompleteSecurityVerification(identity, VerificationBinding{Scope: flow.Scope, ContextHash: flow.ContextHash}, VerificationMethodOAuth, "")
 }

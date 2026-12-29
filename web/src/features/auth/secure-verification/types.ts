@@ -21,6 +21,7 @@ import type { AuthBundle } from '@/stores/auth-store'
 export type VerificationMethod =
   | '2fa'
   | 'passkey'
+  | 'secondary_password'
   | 'password'
   | 'oauth'
   | 'session'
@@ -28,6 +29,10 @@ export type SecurityProofScope =
   | 'channel.key.read'
   | 'passkey.register'
   | 'passkey.delete'
+  | 'secondary_password.setup'
+  | 'secondary_password.mode'
+  | 'secondary_password.change'
+  | 'secondary_password.disable'
   | '2fa.setup'
   | '2fa.disable'
   | '2fa.backup_codes.regenerate'
@@ -109,7 +114,19 @@ export interface SecurityProof {
   scope: SecurityProofScope
 }
 
+export type VerificationResult =
+  | SecurityProof
+  | {
+      next: LoginChallenge
+      method: VerificationMethod
+      scope: SecurityProofScope
+      expires_at: number
+      proof_token?: never
+    }
+
 export interface VerificationRequirements {
+  two_steps?: boolean
+  step?: 1 | 2
   scope: SecurityProofScope | 'auth.login'
   methods: { method: VerificationMethod; available: boolean; reason?: string }[]
   oauth_providers: { slug: string; name: string }[]
@@ -118,7 +135,7 @@ export interface VerificationRequirements {
 
 export type VerificationInput =
   | { method: '2fa'; code: string }
-  | { method: 'password'; password: string }
+  | { method: 'password' | 'secondary_password'; password: string }
   | { method: 'passkey'; rpID?: string }
   | { method: 'oauth'; provider: string }
   | { method: 'session' }
@@ -129,6 +146,8 @@ export type RequestVerificationOptions = VerificationOperation & {
 }
 
 export interface LoginChallenge {
+  step?: 1 | 2
+  password_encryption_enabled?: boolean
   require_verification: true
   flow_token: string
   expires_at: number

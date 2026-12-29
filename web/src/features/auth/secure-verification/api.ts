@@ -42,6 +42,7 @@ import type { PasskeyOptionsPayload } from '../passkey/types'
 import type { SystemStatus } from '../types'
 import type {
   SecurityProof,
+  VerificationResult,
   LoginChallenge,
   SecurityProofScope,
   VerificationInput,
@@ -104,7 +105,9 @@ export function isLoginChallenge(value: unknown): value is LoginChallenge {
     challenge.methods.every(
       (option) =>
         option &&
-        (option.method === '2fa' || option.method === 'passkey') &&
+        (option.method === '2fa' ||
+          option.method === 'passkey' ||
+          option.method === 'secondary_password') &&
         typeof option.available === 'boolean'
     )
   )
@@ -112,9 +115,16 @@ export function isLoginChallenge(value: unknown): value is LoginChallenge {
 
 export async function getLoginVerificationRequirements(
   challenge: LoginChallenge,
-  signal: AbortSignal
+  signal: AbortSignal,
+  scope: VerificationRequirements['scope'] = 'auth.login'
 ): Promise<VerificationRequirements> {
   if (challenge.expires_at * 1000 <= Date.now()) {
+    if (scope !== 'auth.login') {
+      throw new AuthOperationError(
+        'Security verification has expired. Please verify again.',
+        'SECURITY_PROOF_EXPIRED'
+      )
+    }
     throw new AuthOperationError(
       'Login flow expired. Please sign in again.',
       'AUTH_FLOW_INVALID'
@@ -124,10 +134,12 @@ export async function getLoginVerificationRequirements(
   signal.throwIfAborted()
   return withDeviceAvailability(
     {
-      scope: 'auth.login',
+      scope,
       methods: challenge.methods,
       oauth_providers: [],
-      password_encryption_enabled: false,
+      password_encryption_enabled:
+        challenge.password_encryption_enabled ?? false,
+      step: challenge.step,
     },
     supported
   )
@@ -138,7 +150,7 @@ export async function verifyLogin(
   challenge: LoginChallenge,
   signal: AbortSignal,
   onDomains?: (domains: PasskeyDomains) => void
-): Promise<AuthBundle> {
+): Promise<AuthBundle | LoginChallenge> {
   if (challenge.expires_at * 1000 <= Date.now()) {
     throw new AuthOperationError(
       'Login flow expired. Please sign in again.',
@@ -147,7 +159,19 @@ export async function verifyLogin(
   }
   const options = { ...authRequestOptions, skipAuthRefresh: true, signal }
   let result: unknown
-  if (input.method === '2fa') {
+  if (input.method === 'secondary_password') {
+    const fields = challenge.password_encryption_enabled
+      ? await encryptPassword(input.password)
+      : { password: input.password }
+    signal.throwIfAborted()
+    result = await authResult(
+      api.post(
+        '/api/user/login/verify',
+        { flow_token: challenge.flow_token, method: input.method, ...fields },
+        options
+      )
+    )
+  } else if (input.method === '2fa') {
     result = await authResult(
       api.post(
         '/api/user/login/verify',
@@ -187,15 +211,20 @@ export async function verifyLogin(
       )
     )
     signal.throwIfAborted()
-    if (!isAuthBundle(result)) throw new AuthOperationError('Login failed')
+    if (!isAuthBundle(result) && !isLoginChallenge(result)) {
+      throw new AuthOperationError('Login failed')
+    }
     rememberPasskeyRPID(passkey.rpID)
+    return result
   } else {
     throw new AuthOperationError(
       'This verification method is not allowed for this action.'
     )
   }
   signal.throwIfAborted()
-  if (!isAuthBundle(result)) throw new AuthOperationError('Login failed')
+  if (!isAuthBundle(result) && !isLoginChallenge(result)) {
+    throw new AuthOperationError('Login failed')
+  }
   return result
 }
 
@@ -204,17 +233,19 @@ export async function verify(
   operation: VerificationOperation,
   passwordEncryptionEnabled: boolean,
   signal: AbortSignal,
-  onDomains?: (domains: PasskeyDomains) => void
-): Promise<SecurityProof> {
+  onDomains?: (domains: PasskeyDomains) => void,
+  stepToken?: string
+): Promise<VerificationResult> {
   try {
     const operationFields = {
       scope: operation.scope,
+      ...(stepToken ? { step_token: stepToken } : {}),
       ...(operation.context ? { context: operation.context } : {}),
     }
-    let proof: SecurityProof
+    let proof: VerificationResult
     switch (input.method) {
       case 'session':
-        proof = await authResult<SecurityProof>(
+        proof = await authResult<VerificationResult>(
           api.post(
             '/api/verify',
             { method: 'session', ...operationFields },
@@ -226,7 +257,7 @@ export async function verify(
         )
         break
       case '2fa':
-        proof = await authResult<SecurityProof>(
+        proof = await authResult<VerificationResult>(
           api.post(
             '/api/verify',
             {
@@ -238,12 +269,13 @@ export async function verify(
           )
         )
         break
+      case 'secondary_password':
       case 'password': {
         const passwordFields = passwordEncryptionEnabled
           ? await encryptPassword(input.password)
           : { password: input.password }
         signal.throwIfAborted()
-        proof = await authResult<SecurityProof>(
+        proof = await authResult<VerificationResult>(
           api.post(
             '/api/verify',
             { method: input.method, ...operationFields, ...passwordFields },
@@ -253,7 +285,13 @@ export async function verify(
         break
       }
       case 'passkey':
-        proof = await verifyPasskey(operation, signal, input.rpID, onDomains)
+        proof = await verifyPasskey(
+          operation,
+          signal,
+          input.rpID,
+          onDomains,
+          stepToken
+        )
         break
       case 'oauth':
         proof = await verifyOAuth(input.provider, operation, signal)
@@ -261,7 +299,9 @@ export async function verify(
     }
     signal.throwIfAborted()
     if (
-      !proof.proof_token ||
+      ('next' in proof
+        ? stepToken || !isLoginChallenge(proof.next) || proof.next.step !== 2
+        : !proof.proof_token) ||
       proof.scope !== operation.scope ||
       proof.method !== input.method ||
       proof.expires_at * 1000 <= Date.now()
@@ -278,17 +318,20 @@ async function verifyPasskey(
   operation: VerificationOperation,
   signal: AbortSignal,
   rpID?: string,
-  onDomains?: (domains: PasskeyDomains) => void
-): Promise<SecurityProof> {
+  onDomains?: (domains: PasskeyDomains) => void,
+  stepToken?: string
+): Promise<VerificationResult> {
   const passkey = await requestPasskeyAssertion(
-    (selected) => beginPasskeyVerification(operation, signal, selected),
+    (selected) =>
+      beginPasskeyVerification(operation, signal, selected, stepToken),
     signal,
     { rpID, onDomains }
   )
   const proof = await finishPasskeyVerification(
     passkey.flowToken,
     passkey.assertion,
-    signal
+    signal,
+    stepToken
   )
   signal.throwIfAborted()
   if (
