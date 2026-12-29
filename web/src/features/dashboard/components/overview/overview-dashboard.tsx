@@ -251,7 +251,7 @@ function StartStepItem(props: {
 
       <Link
         to={props.step.to}
-        className='bg-background/70 hover:bg-muted/50 focus-visible:ring-ring flex min-w-0 flex-1 items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left shadow-xs transition-colors outline-none focus-visible:ring-2'
+        className='bg-card hover:bg-accent focus-visible:ring-ring flex min-w-0 flex-1 items-center justify-between gap-3 rounded-xl border px-3 py-2.5 text-left shadow-xs transition-colors outline-none focus-visible:ring-2'
       >
         <span className='flex min-w-0 items-start gap-2.5'>
           <span className='bg-muted mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg'>
@@ -650,7 +650,7 @@ export function OverviewDashboard(props: { sectionTabs?: ReactNode }) {
           {props.sectionTabs}
           <div id={setupGuideId} hidden={!setupGuideExpanded}>
             {setupGuideExpanded && (
-              <CardStaggerContainer className='grid items-stretch gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]'>
+              <CardStaggerContainer className='grid items-stretch gap-4 xl:grid-cols-[minmax(0,1fr)_19rem]'>
                 <CardStaggerItem className='bg-card h-full overflow-hidden rounded-2xl border shadow-xs'>
                   <div className='relative h-full overflow-hidden p-4 sm:p-5'>
                     <SetupGuideBackdrop />
@@ -692,7 +692,7 @@ export function OverviewDashboard(props: { sectionTabs?: ReactNode }) {
                           </div>
                         </div>
 
-                        <ol className='bg-background/45 rounded-2xl border p-2 backdrop-blur'>
+                        <ol className='bg-card/60 rounded-2xl p-2 backdrop-blur'>
                           {startSteps.map((step, index) => (
                             <StartStepItem
                               key={step.title}
@@ -712,7 +712,7 @@ export function OverviewDashboard(props: { sectionTabs?: ReactNode }) {
                   </div>
                 </CardStaggerItem>
 
-                <CardStaggerItem className='bg-card h-full rounded-2xl border p-4 shadow-xs sm:p-5'>
+                <CardStaggerItem className='bg-card h-full rounded-2xl p-4 shadow-xs sm:p-5'>
                   <div className='flex h-full flex-col gap-4'>
                     <div className='flex flex-col gap-1'>
                       <div className='text-muted-foreground text-xs font-medium tracking-wider uppercase'>
@@ -796,7 +796,7 @@ export function OverviewDashboard(props: { sectionTabs?: ReactNode }) {
                 'grid grid-cols-1 gap-4',
                 showLeftContentPanels &&
                   showUptimePanel &&
-                  'xl:grid-cols-[minmax(0,1fr)_22rem]'
+                  'xl:grid-cols-[minmax(0,1fr)_19rem]'
               )}
             >
               {showLeftContentPanels && (

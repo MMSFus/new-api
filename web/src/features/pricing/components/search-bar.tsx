@@ -17,10 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { Search, X } from 'lucide-react'
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 
 export interface SearchBarProps {
@@ -34,9 +35,12 @@ export interface SearchBarProps {
 export function SearchBar(props: SearchBarProps) {
   const { t } = useTranslation()
   const inputRef = useRef<HTMLInputElement>(null)
+  // Keep the candidate text local until the IME has committed it.
+  const [composition, setComposition] = useState<string | null>(null)
 
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
+      if (e.isComposing || e.keyCode === 229) return
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
         e.preventDefault()
         inputRef.current?.focus()
@@ -52,17 +56,27 @@ export function SearchBar(props: SearchBarProps) {
   return (
     <div className={cn('relative', props.className)}>
       <Search className='text-muted-foreground/60 pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2' />
-      <input
+      <Input
         ref={inputRef}
         type='text'
         placeholder={props.placeholder || t('Search models...')}
-        value={props.value}
-        onChange={(e) => props.onChange(e.target.value)}
+        value={composition ?? props.value}
+        onCompositionStart={(event) =>
+          setComposition(event.currentTarget.value)
+        }
+        onCompositionEnd={(event) => {
+          setComposition(null)
+          props.onChange(event.currentTarget.value)
+        }}
+        onChange={(event) => {
+          if (composition !== null) setComposition(event.target.value)
+          else props.onChange(event.target.value)
+        }}
         className={cn(
-          'border-border/60 bg-background placeholder:text-muted-foreground/50',
+          'border-border bg-card placeholder:text-muted-foreground',
           'hover:border-border',
           'focus:border-primary/50 focus:ring-primary/20 focus:ring-2',
-          'h-10 w-full rounded-lg border pr-16 pl-10 text-sm transition-all outline-none'
+          'h-12 w-full rounded-xl border pr-16 pl-10 text-sm shadow-xs outline-none'
         )}
         aria-label={t('Search models')}
       />

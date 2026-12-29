@@ -37,7 +37,11 @@ import {
   getEndpointTypeLabels,
   getQuotaTypeLabels,
 } from '../constants'
-import { getModelQuotaType, isModelInConfigGroup, parseTags } from '../lib/filters'
+import {
+  getModelQuotaType,
+  isModelInConfigGroup,
+  parseTags,
+} from '../lib/filters'
 import type { PricingConfigGroup, PricingModel, PricingVendor } from '../types'
 
 type FilterOption = {
@@ -269,10 +273,12 @@ export const PricingSidebar = memo(function PricingSidebar(
   ]
 
   return (
-    <aside className={cn('bg-card rounded-xl border p-3', props.className)}>
+    <aside className={cn('bg-card rounded-2xl p-4 shadow-xs', props.className)}>
       <div className='mb-2.5 flex items-center justify-between gap-2'>
         <div>
-          <h2 className='text-foreground text-sm font-bold'>{t('Filter')}</h2>
+          <h2 className='text-foreground text-base font-semibold'>
+            {t('Filter')}
+          </h2>
           <p className='text-muted-foreground mt-1 text-xs'>
             {t('Refine models by provider, group, type, and tags.')}
           </p>

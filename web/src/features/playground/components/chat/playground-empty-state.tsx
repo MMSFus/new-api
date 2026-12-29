@@ -45,13 +45,13 @@ export function PlaygroundEmptyState({
 
   return (
     <div className='flex min-h-[min(520px,calc(100svh-18rem))] items-center justify-center px-1 py-8 md:py-12'>
-      <div className='grid w-full max-w-2xl gap-5 text-center'>
-        <div className='bg-muted/50 text-muted-foreground mx-auto flex size-11 items-center justify-center rounded-xl border'>
+      <div className='grid w-full max-w-2xl gap-6 text-center'>
+        <div className='bg-accent text-primary mx-auto flex size-14 items-center justify-center rounded-2xl'>
           <MessageSquarePlusIcon className='size-5' aria-hidden='true' />
         </div>
 
         <div className='grid gap-2'>
-          <h2 className='text-xl font-semibold tracking-tight text-balance md:text-2xl'>
+          <h2 className='text-2xl font-semibold tracking-tight text-balance md:text-3xl'>
             {t('Start a playground chat')}
           </h2>
           <p className='text-muted-foreground mx-auto max-w-lg text-sm leading-6 text-balance'>
@@ -67,12 +67,12 @@ export function PlaygroundEmptyState({
 
             return (
               <Button
-                className='h-auto min-h-11 justify-start gap-2 px-3 py-2.5 text-left whitespace-normal'
+                className='bg-muted/60 hover:border-primary/40 hover:bg-accent h-auto min-h-14 justify-start gap-3 rounded-xl border-transparent px-4 py-3 text-left whitespace-normal'
                 key={text}
                 onClick={() => onSelectPrompt(prompt)}
                 variant='outline'
               >
-                <Icon className='text-muted-foreground size-4' />
+                <Icon className='text-primary size-5' />
                 <span>{prompt}</span>
               </Button>
             )

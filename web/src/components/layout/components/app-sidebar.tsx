@@ -52,7 +52,7 @@ export function AppSidebar() {
     <Sidebar collapsible={collapsible} variant={variant}>
       {view && <SidebarViewHeader view={view} />}
 
-      <SidebarContent className='py-2'>
+      <SidebarContent className='pt-2 pb-[max(1rem,env(safe-area-inset-bottom))]'>
         <AnimatePresence mode='wait' initial={false}>
           <motion.div
             key={key}
@@ -62,7 +62,7 @@ export function AppSidebar() {
             animate={MOTION_VARIANTS.sidebarSlide.animate}
             exit={shouldReduce ? undefined : MOTION_VARIANTS.sidebarSlide.exit}
             transition={MOTION_TRANSITION.fast}
-            className='flex flex-col'
+            className='flex shrink-0 flex-col gap-1'
           >
             {navGroups.map((props) => (
               <NavGroup key={props.id || props.title} {...props} />

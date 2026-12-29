@@ -16,11 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import {
-  getCoreRowModel,
-  useReactTable,
-  type ColumnFiltersState,
-} from '@tanstack/react-table'
+import type { ColumnFiltersState } from '@tanstack/react-table'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
@@ -28,6 +24,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 import { Input } from '@/components/ui/input'
 
+import { useDataTable } from '../../hooks/use-data-table'
 import { DataTableToolbar } from '../toolbar'
 
 const rows = [
@@ -54,7 +51,7 @@ function Fixture(props: {
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>(
     props.initialFilters ?? []
   )
-  const table = useReactTable({
+  const { table } = useDataTable({
     data: rows,
     columns: [
       { accessorKey: 'name' },
@@ -62,8 +59,7 @@ function Fixture(props: {
       { accessorKey: 'status' },
       { accessorKey: 'group' },
     ],
-    getCoreRowModel: getCoreRowModel(),
-    state: { columnFilters },
+    columnFilters,
     onColumnFiltersChange: setColumnFilters,
   })
   return (
@@ -72,6 +68,9 @@ function Fixture(props: {
       collapsibleOnMobile={props.collapsibleOnMobile}
       searchPlaceholder='Search channels'
       filters={filters}
+      hasSecondaryActiveFilters={Boolean(
+        table.getColumn('model')?.getFilterValue()
+      )}
       secondarySearch={
         <Input
           aria-label='Model'
@@ -128,12 +127,15 @@ it('keeps secondary values after collapsing and resets them while hidden', async
   const user = userEvent.setup()
   render(<Fixture initialFilters={[{ id: 'group', value: ['vip'] }]} />)
 
-  await user.click(screen.getByRole('button', { name: 'More filters' }))
+  await user.click(screen.getByRole('button', { name: 'More filters 1' }))
   expect(screen.getByRole('button', { name: /^Group/ })).toHaveTextContent(
     'VIP'
   )
   await user.type(screen.getByRole('textbox', { name: 'Model' }), 'gpt')
-  await user.click(screen.getByRole('button', { name: 'Fewer filters' }))
+  await user.click(screen.getByRole('button', { name: 'Fewer filters 2' }))
+  expect(
+    screen.getByRole('button', { name: 'More filters 2' })
+  ).toHaveAttribute('aria-expanded', 'false')
   await user.click(screen.getByRole('button', { name: 'Reset' }))
   await user.click(screen.getByRole('button', { name: 'More filters' }))
 

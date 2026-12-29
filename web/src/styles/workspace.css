@@ -1,0 +1,353 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+/* Recompute derived colors on the body where the active preset is applied. */
+body {
+  --workspace: color-mix(in oklch, var(--muted) 68%, var(--background));
+  --wash: color-mix(in oklch, var(--primary) 7%, var(--card));
+  --edge: color-mix(in oklch, var(--foreground) 10%, transparent);
+  --lift: 0 1px 2px var(--edge), 0 12px 36px -24px var(--edge);
+  --table-header: color-mix(in oklch, var(--muted) 75%, var(--background));
+  font-variant-numeric: tabular-nums;
+}
+
+@layer base {
+  :where(p, [data-slot='dialog-description'], [data-slot='card-description']) {
+    text-wrap: pretty;
+    line-break: strict;
+  }
+  :where(h1, h2, h3) {
+    text-wrap: balance;
+  }
+  .dark body {
+    --font-weight-medium: 475;
+    --font-weight-semibold: 575;
+    --font-weight-bold: 650;
+    font-weight: 375;
+  }
+  :where(
+    button,
+    a,
+    input,
+    textarea,
+    [role='tab'],
+    [data-slot='card'],
+    [role='dialog']
+  ) {
+    corner-shape: squircle;
+  }
+  :where(p, li) > svg:where(.inline, .inline-block) {
+    vertical-align: -0.125em;
+  }
+}
+
+/* The sidebar and page share a viewport but keep independent scroll areas. */
+.console-shell [data-slot='sidebar-inset'] {
+  background-color: var(--workspace);
+}
+.console-shell [data-slot='sidebar-inner'] {
+  background-color: var(--card);
+}
+[data-sidebar='menu-button'] {
+  transition:
+    background-color 140ms,
+    box-shadow 140ms,
+    color 140ms;
+}
+[data-slot='sidebar']:not([data-collapsible='icon'])
+  [data-sidebar='menu-button'] {
+  min-height: 2.25rem;
+}
+[data-sidebar='menu-button'][data-active],
+[data-sidebar='menu-sub-button'][data-active] {
+  box-shadow: inset 3px 0 var(--primary);
+  background-color: var(--sidebar-accent);
+  color: var(--sidebar-accent-foreground);
+}
+[data-collapsible='icon'] [data-sidebar='menu-button'][data-active] {
+  box-shadow: inset 0 0 0 1.5px var(--primary);
+}
+[data-slot='records-tools'] {
+  background: var(--card);
+  border-radius: calc(var(--radius) + 0.125rem);
+  padding: 0.75rem;
+  box-shadow: var(--lift);
+}
+[data-slot='records-tools']:empty {
+  display: none;
+}
+[data-slot='records'][aria-busy='true'] > [data-slot='records-tools'] {
+  box-shadow:
+    inset 0 -2px var(--primary),
+    var(--lift);
+}
+[data-slot='table-head'] {
+  font-size: 0.8125rem;
+  font-weight: var(--font-weight-semibold);
+  color: var(--muted-foreground);
+}
+[data-slot='table-body'] [data-slot='table-row'] {
+  border-color: var(--edge);
+}
+[data-slot='empty-icon']:has(svg) {
+  background: var(--wash);
+  color: var(--primary);
+}
+[data-slot='empty-title'] {
+  font-size: 1rem;
+  font-weight: var(--font-weight-semibold);
+}
+[data-slot='card'] [data-slot='card'] {
+  box-shadow: none;
+  background-color: var(--workspace);
+}
+
+/* Keep keyboard outlines separate from inset selection and press feedback. */
+[data-button-variant]:active:not(:disabled) {
+  box-shadow: inset 0 0 0 2px var(--edge);
+}
+[data-button-variant][aria-pressed='true'],
+[data-slot='toggle-group-item'][aria-pressed='true'] {
+  box-shadow: inset 0 0 0 1.5px var(--primary);
+}
+[data-button-variant]:focus-visible,
+[data-sidebar='menu-button']:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  :where(
+      [data-button-variant='ghost'],
+      [data-button-variant='link'],
+      [data-sidebar='menu-button']
+    ):not([data-active], [aria-pressed='true'], :disabled):hover {
+    box-shadow: inset 0 0 0 1px var(--edge);
+  }
+  :is(
+      [data-slot='input'],
+      [data-slot='textarea'],
+      [data-slot='select-trigger']
+    ):hover:not(:disabled, :focus-visible, [aria-invalid='true']) {
+    border-color: color-mix(in oklch, var(--primary) 42%, var(--input));
+  }
+}
+[data-button-variant='destructive'] svg,
+[data-variant='destructive'][role='menuitem'] svg {
+  color: inherit;
+}
+[data-button-variant][aria-busy='true'] {
+  cursor: progress;
+  background-image: linear-gradient(to top, var(--edge) 3px, transparent 3px);
+}
+:is(
+  [data-slot='dialog-overlay'],
+  [data-slot='sheet-overlay'],
+  [data-slot='alert-dialog-overlay']
+) {
+  background-color: oklch(0.13 0.02 240 / 36%);
+  backdrop-filter: blur(4px);
+}
+:is(
+  [data-slot='dialog-content'],
+  [data-slot='sheet-content'],
+  [data-slot='alert-dialog-content']
+) {
+  box-shadow:
+    0 20px 72px -16px oklch(0.12 0.02 245 / 34%),
+    0 0 0 1px var(--edge);
+}
+:is(
+  [data-slot='dialog-title'],
+  [data-slot='alert-dialog-title'],
+  [data-slot='sheet-title']
+) {
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.35;
+}
+:is(
+  [data-slot='dropdown-menu-content'],
+  [data-slot='popover-content'],
+  [data-slot='select-content']
+) {
+  box-shadow:
+    0 8px 32px -8px oklch(0.13 0.02 240 / 19%),
+    0 0 0 1px var(--edge);
+}
+[data-slot='select-item'][data-selected] {
+  color: var(--primary);
+  background-color: var(--wash);
+}
+[data-slot='alert-dialog-content'][data-attention] {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-slot='alert-dialog-content'][data-attention] {
+    animation: require-response 300ms ease-out;
+    outline: none;
+  }
+  @keyframes require-response {
+    25%,
+    65% {
+      margin-inline-start: -4px;
+    }
+    45%,
+    85% {
+      margin-inline-start: 4px;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(
+    [data-button-variant],
+    [data-sidebar],
+    [data-slot='tabs-trigger'],
+    [data-slot='input'],
+    [data-slot='select-trigger'],
+    .gateway-hero *
+  ) {
+    transition: none;
+    animation: none;
+  }
+}
+@media (max-width: 40rem) {
+  [data-sidebar='menu-button'],
+  [role='menuitem'],
+  [data-slot='select-item'] {
+    min-height: 2.625rem;
+  }
+  .page-heading [data-button-size='icon'],
+  [data-slot='records-tools'] [data-button-size='icon'] {
+    min-width: 2.375rem;
+    min-height: 2.375rem;
+  }
+  [data-slot='records-tools'] {
+    padding: 0.5rem;
+  }
+  :is([data-slot='sheet-footer'], [data-slot='drawer-footer']) {
+    padding-bottom: max(1rem, env(safe-area-inset-bottom));
+  }
+}
+/* On shallow displays, let the toolbars scroll before they displace all rows. */
+@media (max-height: 36rem) {
+  .page-heading,
+  [data-slot='records-tools'] {
+    max-height: 24dvh;
+    overflow: auto;
+  }
+}
+
+.gateway-hero,
+.access-art,
+.catalog,
+.gateway-status {
+  background-color: var(--workspace);
+  background-image: radial-gradient(
+    ellipse at 75% 0%,
+    color-mix(in oklch, var(--primary) 13%, transparent),
+    transparent 65%
+  );
+}
+.gateway-hero::before,
+.access-art::before,
+.gateway-status::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(var(--edge) 0.85px, transparent 1px) 0 0/18px 18px;
+  mask-image: linear-gradient(130deg, transparent 12%, black 95%);
+}
+.terminal-stage::before,
+.access-art::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  background: var(--primary);
+  mask: url('./signal.svg') center/100% 100% no-repeat;
+}
+.terminal-stage::before {
+  inset: -14% -48% -14% -20%;
+  z-index: -1;
+  opacity: 0.48;
+}
+.access-art::after {
+  inset: 8% -10% 37%;
+  opacity: 0.86;
+}
+.access-layout form [data-slot='input'] {
+  min-height: 2.75rem;
+}
+.access-layout form [type='submit'] {
+  min-height: 2.75rem;
+}
+@media (max-height: 45rem) {
+  .access-art::after {
+    bottom: 51%;
+  }
+}
+.balance-panel {
+  background:
+    radial-gradient(
+      ellipse at right top,
+      color-mix(in oklch, var(--primary) 14%, transparent),
+      transparent 65%
+    ),
+    var(--wash);
+}
+
+/* Custom toolbars can also be used standalone, where they supply their own padding. */
+[data-slot='records-tools'] :is(.mobile-filters, .log-filters) {
+  padding: 0;
+}
+.settings-workspace > [data-slot='settings-form'],
+.settings-workspace > section > [data-slot='settings-form'] {
+  background: var(--card);
+  border-radius: calc(var(--radius) + 0.25rem);
+  padding: clamp(0.875rem, 2cqi, 1.75rem);
+  box-shadow: var(--lift);
+}
+.settings-workspace :where(textarea) {
+  background-color: var(--background);
+}
+.settings-workspace [data-slot='form-item']:has(> textarea) {
+  min-width: 0;
+}
+
+/* The command palette uses a single scrollable list, including above a mobile keyboard. */
+[data-slot='dialog-content'] > [data-slot='command'] {
+  min-height: 0;
+  padding: 0.5rem;
+}
+[data-slot='dialog-content']
+  > [data-slot='command']
+  [data-slot='command-item'] {
+  min-height: 2.75rem;
+  cursor: pointer;
+}
+[data-slot='dialog-content']
+  > [data-slot='command']
+  [data-slot='command-item'][aria-selected='true'] {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+[data-slot='dialog-content']
+  > [data-slot='command']
+  [data-slot='command-input-wrapper'] {
+  padding: 0 0 0.5rem;
+}

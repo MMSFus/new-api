@@ -343,6 +343,8 @@ export function DataTablePage<TData>(props: DataTablePageProps<TData>) {
   return (
     <>
       <div
+        data-slot='records'
+        aria-busy={!!(props.isFetching || props.isLoading)}
         className={cn(
           props.fixedHeight !== false
             ? 'flex h-full min-h-0 flex-col gap-2.5 sm:gap-3'
@@ -350,7 +352,11 @@ export function DataTablePage<TData>(props: DataTablePageProps<TData>) {
           props.className
         )}
       >
-        {toolbarNode}
+        {toolbarNode != null && (
+          <div data-slot='records-tools' className='min-w-0 shrink-0'>
+            {toolbarNode}
+          </div>
+        )}
         {mobileNode}
         {desktopNode}
         {props.afterTable}
@@ -448,8 +454,8 @@ function renderMobile<TData>(
           getColumnClassName={props.getColumnClassName}
           pinnedColumns={props.pinnedColumns}
           containerClassName={cn(
-            'transition-opacity duration-150',
-            isFetchingOnly && 'pointer-events-none opacity-60',
+            'transition-opacity duration-150 motion-reduce:transition-none',
+            isFetchingOnly && 'pointer-events-none opacity-80',
             props.tableClassName
           )}
           getRowClassName={(row) =>
@@ -508,8 +514,8 @@ function renderDesktop<TData>(
       <div
         className={cn(
           fixedHeight && 'min-h-0 flex-1 overflow-y-auto',
-          'transition-opacity duration-150',
-          isFetchingOnly && 'pointer-events-none opacity-60'
+          'transition-opacity duration-150 motion-reduce:transition-none',
+          isFetchingOnly && 'pointer-events-none opacity-80'
         )}
       >
         <DataTableCardGrid
@@ -550,8 +556,8 @@ function renderDesktop<TData>(
       pinnedColumns={props.pinnedColumns}
       containerClassName={cn(
         fixedHeight && 'min-h-0 flex-1',
-        'transition-opacity duration-150',
-        isFetchingOnly && 'pointer-events-none opacity-60',
+        'transition-opacity duration-150 motion-reduce:transition-none',
+        isFetchingOnly && 'pointer-events-none opacity-80',
         props.tableClassName
       )}
       getRowClassName={(row) =>

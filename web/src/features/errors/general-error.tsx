@@ -78,12 +78,19 @@ export function GeneralError({
     : t('Please try again later.')
 
   return (
-    <div className={cn('h-svh w-full', className)}>
-      <div className='m-auto flex h-full w-full flex-col items-center justify-center gap-2'>
+    <div
+      className={cn(
+        'gateway-status relative grid min-h-svh p-5 w-full',
+        className
+      )}
+    >
+      <div className='relative m-auto flex w-full max-w-lg flex-col items-center justify-center gap-3 text-center'>
         {!minimal && status !== undefined && (
-          <h1 className='text-[7rem] leading-tight font-bold'>{status}</h1>
+          <h1 className='text-primary font-mono text-[clamp(4rem,12vw,7rem)] leading-none font-semibold tracking-tighter'>
+            {status}
+          </h1>
         )}
-        <span className='font-medium'>{title}</span>
+        <span className='text-xl font-semibold tracking-tight'>{title}</span>
         <p className='text-muted-foreground text-center'>
           {t('We apologize for the inconvenience.')} <br /> {description}
         </p>

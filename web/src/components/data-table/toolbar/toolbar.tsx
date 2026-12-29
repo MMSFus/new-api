@@ -22,6 +22,7 @@ import * as React from 'react'
 import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useDebounce, useMediaQuery } from '@/hooks'
@@ -303,16 +304,17 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
   const secondaryChips = renderFilterChips(true)
   const hasSecondary =
     secondaryChips.some((chip) => chip != null) || props.secondarySearch != null
-  const secondaryActive =
-    !!props.hasSecondaryActiveFilters ||
-    filters.some((filter) => {
+  // Count conditions, not selected values. The optional search is a single field.
+  const secondaryCount =
+    Number(!!props.hasSecondaryActiveFilters) +
+    filters.filter((filter) => {
       if (!filter.secondary) return false
       const value = props.table.getColumn(filter.columnId)?.getFilterValue()
       if (Array.isArray(value)) {
         return value.length > 0 && !value.includes('all')
       }
       return value != null && value !== ''
-    })
+    }).length
   const secondaryFilters = hasSecondary ? (
     <>
       {props.secondarySearch}
@@ -393,14 +395,33 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
       aria-expanded={moreFiltersOpen}
       className={cn(
         'text-muted-foreground hover:text-foreground gap-1 px-2',
-        secondaryActive && !moreFiltersOpen && 'text-primary hover:text-primary'
+        secondaryCount > 0 &&
+          !moreFiltersOpen &&
+          'text-primary hover:text-primary'
       )}
     >
       <ListFilter className='size-3.5' />
-      {moreFiltersOpen ? t('Fewer filters') : t('More filters')}
+      {moreFiltersOpen ? t('Fewer filters') : t('More filters')}{' '}
+      {secondaryCount > 0 && (
+        <Badge
+          variant='secondary'
+          className='min-w-5 justify-center tabular-nums'
+        >
+          {secondaryCount}
+        </Badge>
+      )}
     </Button>
   ) : null
-  const visibleSecondaryFilters = moreFiltersOpen ? secondaryFilters : null
+  const visibleSecondaryFilters =
+    moreFiltersOpen && hasSecondary ? (
+      <div
+        role='group'
+        aria-label={t('More filters')}
+        className='bg-muted/60 flex min-w-0 basis-full flex-wrap items-center gap-2 rounded-lg p-2'
+      >
+        {secondaryFilters}
+      </div>
+    ) : null
 
   const hasLeftActions = props.leftActions != null
 
@@ -439,11 +460,11 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
           {props.customSearch !== undefined ? props.customSearch : searchInput}
           {props.additionalSearch}
           {filterChips}
-          {visibleSecondaryFilters}
-          <div className='ms-auto flex shrink-0 items-center gap-1.5 sm:gap-2'>
+          <div className='ms-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 sm:gap-2'>
             {moreFiltersToggle}
             {expandToggle}
           </div>
+          {visibleSecondaryFilters}
         </div>
 
         {expanded && hasExpandable && (
@@ -454,7 +475,7 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
 
         <div className='flex flex-wrap items-center gap-2 sm:gap-3'>
           {props.leftActions}
-          <div className='ms-auto flex shrink-0 items-center gap-1.5 sm:gap-2'>
+          <div className='ms-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 sm:gap-2'>
             {props.preActions}
             {resetButton}
             {searchButton}
@@ -476,10 +497,8 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
       {props.customSearch !== undefined ? props.customSearch : searchInput}
       {props.additionalSearch}
       {filterChips}
-      {visibleSecondaryFilters}
-      {expanded && hasExpandable && props.expandable}
 
-      <div className='ms-auto flex shrink-0 items-center gap-1.5 sm:gap-2'>
+      <div className='ms-auto flex max-w-full flex-wrap items-center justify-end gap-1.5 sm:gap-2'>
         {moreFiltersToggle}
         {props.preActions}
         {resetButton}
@@ -488,6 +507,8 @@ export function DataTableToolbar<TData>(props: DataTableToolbarProps<TData>) {
         {viewOptionsNode}
         {expandToggle}
       </div>
+      {visibleSecondaryFilters}
+      {expanded && hasExpandable && props.expandable}
     </div>
   )
 }
