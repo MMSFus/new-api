@@ -39,6 +39,7 @@ import { AccountBindings } from './components/account-bindings'
 import { LoginSessionsCard } from './components/login-sessions-card'
 import { PasskeyCard } from './components/passkey-card'
 import { PrivacyCard } from './components/privacy-card'
+import { SecondaryPasswordCard } from './components/secondary-password-card'
 import { TwoFACard } from './components/two-fa-card'
 
 export function Security() {
@@ -125,6 +126,7 @@ export function Security() {
             </h3>
             <PasskeyCard loading={loading} />
             <TwoFACard loading={loading} />
+            <SecondaryPasswordCard />
           </div>
           <section aria-labelledby='security-privacy' className='space-y-4'>
             <h3 id='security-privacy' className='text-sm font-semibold'>

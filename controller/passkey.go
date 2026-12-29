@@ -21,14 +21,16 @@ import (
 )
 
 type passkeyFinishRequest struct {
+	StepToken  string          `json:"step_token,omitempty"`
 	FlowToken  string          `json:"flow_token"`
 	Credential json.RawMessage `json:"credential"`
 }
 
 type passkeyVerifyBeginRequest struct {
-	RPID    string          `json:"rp_id"`
-	Scope   string          `json:"scope"`
-	Context json.RawMessage `json:"context,omitempty"`
+	StepToken string          `json:"step_token,omitempty"`
+	RPID      string          `json:"rp_id"`
+	Scope     string          `json:"scope"`
+	Context   json.RawMessage `json:"context,omitempty"`
 }
 
 func parsePasskeyFinishRequest(c *gin.Context) (*passkeyFinishRequest, error) {
@@ -417,7 +419,8 @@ func PasskeyLoginFinish(c *gin.Context) {
 	}
 
 	c.Set("login_verification_method", service.VerificationMethodPasskey)
-	setupLoginAtAuthVersion(modelUser, modelUser.AuthVersion, c)
+	c.Set("login_method", service.VerificationMethodPasskey)
+	setupLogin(modelUser, nil, c)
 }
 
 func AdminResetPasskey(c *gin.Context) {
@@ -494,7 +497,7 @@ func PasskeyVerifyBegin(c *gin.Context) {
 		writeSecurityOperationError(c, service.ErrAuthTokenInvalid)
 		return
 	}
-	if _, err := service.RequireVerificationMethod(identity, request.Scope, service.VerificationMethodPasskey); err != nil {
+	if err := service.CheckVerificationStep(identity, binding, service.VerificationMethodPasskey, request.StepToken); err != nil {
 		writeSecurityOperationError(c, err)
 		return
 	}
@@ -524,7 +527,7 @@ func PasskeyVerifyBegin(c *gin.Context) {
 
 	flowToken, expiresAt, err := passkeysvc.CreateSessionDataFlow(
 		model.AuthFlowPurposePasskeyStepUp,
-		passkeysvc.FlowSecurity{AuthSessionIdentity: identity, Scope: binding.Scope, ContextHash: binding.ContextHash},
+		passkeysvc.FlowSecurity{AuthSessionIdentity: identity, Scope: binding.Scope, ContextHash: binding.ContextHash, StepHash: common.GenerateHMAC(request.StepToken)},
 		sessionData,
 	)
 	if err != nil {
@@ -587,6 +590,11 @@ func PasskeyVerifyFinish(c *gin.Context) {
 		writeSecurityOperationError(c, err)
 		return
 	}
+	// A pending assertion must finish under the same step authorization.
+	if security.StepHash != common.GenerateHMAC(request.StepToken) {
+		writeSecurityOperationError(c, model.ErrAuthFlowInvalid)
+		return
+	}
 	wa, err := passkeysvc.BuildWebAuthnForRPID(c.Request, sessionData.RelyingPartyID)
 	if err != nil {
 		writeSecurityOperationError(c, err)
@@ -614,14 +622,14 @@ func PasskeyVerifyFinish(c *gin.Context) {
 		return
 	}
 
-	proof, err := service.CompleteSecurityVerification(identity, service.VerificationBinding{Scope: security.Scope, ContextHash: security.ContextHash}, service.VerificationMethodPasskey)
+	binding := service.VerificationBinding{Scope: security.Scope, ContextHash: security.ContextHash}
+	proof, err := service.CompleteSecurityVerification(identity, binding, service.VerificationMethodPasskey, request.StepToken)
 	if err != nil {
 		writeSecurityOperationError(c, err)
 		return
 	}
 
-	recordUserSecurityAudit(c, user.Id, "user.security_verify", map[string]any{"method": proof.Method, "scope": proof.Scope})
-	common.ApiSuccess(c, proof)
+	writeVerificationResult(c, user.Id, proof)
 }
 
 func getAuthenticatedUser(c *gin.Context) (*model.User, error) {

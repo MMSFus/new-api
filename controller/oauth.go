@@ -432,7 +432,7 @@ func findOrCreateOAuthUser(c *gin.Context, provider oauth.Provider, oauthUser *o
 			if err != nil {
 				return nil, nil, err
 			}
-			if state.HasTwoFA || state.HasPasskey {
+			if state.HasTwoFA || state.HasPasskey || state.HasSecondaryPassword {
 				// The rewrite is written in the transaction that issues the session
 				// once the login verification completes.
 				return user, &service.LegacyGitHubMigration{GitHubID: oauthUser.ProviderUserID, LegacyID: legacyID}, nil

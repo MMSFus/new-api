@@ -2,18 +2,142 @@ package model
 
 import (
 	"errors"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
 )
 
-var (
-	ErrCurrentPasswordInvalid = errors.New("Current password is incorrect.")
-	ErrAccountPasswordState   = errors.New("Password settings have changed. Reload the page and try again.")
-	ErrLastLoginMethod        = errors.New("Add another login method before unlinking this account.")
-	ErrAccountBindingChanged  = errors.New("Account bindings have changed. Start this operation again.")
-	ErrCannotDeleteRootUser   = errors.New("The root account cannot be deleted.")
+const (
+	SecondaryAny           = "any"
+	SecondaryFactorFirst   = "factor_first"
+	SecondaryPasswordFirst = "password_first"
 )
+
+var (
+	ErrSecondaryFactorRequired = errors.New("Enable two-factor authentication or a Passkey before requiring both steps.")
+	ErrSecondaryModeInvalid    = errors.New("Invalid secondary password mode.")
+	ErrCurrentPasswordInvalid  = errors.New("Current password is incorrect.")
+	ErrAccountPasswordState    = errors.New("Password settings have changed. Reload the page and try again.")
+	ErrLastLoginMethod         = errors.New("Add another login method before unlinking this account.")
+	ErrAccountBindingChanged   = errors.New("Account bindings have changed. Start this operation again.")
+	ErrCannotDeleteRootUser    = errors.New("The root account cannot be deleted.")
+	ErrSecondaryPasswordSame   = errors.New("Use a secondary password different from your sign-in password.")
+)
+
+type secondaryCredential struct {
+	SecondaryPasswordHash string `json:"-"`
+	SecondaryFailures     int
+	SecondaryLockedUntil  int64
+}
+
+// checkDistinctLoginPassword runs under the same lock as the password write.
+func checkDistinctLoginPassword(tx *gorm.DB, userID int, password string) error {
+	var credential secondaryCredential
+	if err := lockForUpdate(tx.Model(&User{})).Select("secondary_password_hash").Where("id = ?", userID).Take(&credential).Error; err != nil {
+		return err
+	}
+	if credential.SecondaryPasswordHash != "" && common.ValidatePasswordAndHash(password, credential.SecondaryPasswordHash) {
+		return ErrSecondaryPasswordSame
+	}
+	return nil
+}
+
+// VerifySecondaryPassword serializes attempts for this account across login
+// and step-up. A failed check must commit its counter even when no proof is issued.
+func VerifySecondaryPassword(userID int, version int64, password string) (bool, error) {
+	var valid bool
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var credential secondaryCredential
+		if err := lockForUpdate(tx.Model(&User{})).Select("secondary_password_hash", "secondary_failures", "secondary_locked_until").
+			Where("id = ? AND auth_version = ? AND status = ?", userID, version, common.UserStatusEnabled).Take(&credential).Error; err != nil {
+			return err
+		}
+		now := time.Now().Unix()
+		if credential.SecondaryPasswordHash == "" || credential.SecondaryLockedUntil > now {
+			return nil
+		}
+		valid = password != "" && common.ValidatePasswordAndHash(password, credential.SecondaryPasswordHash)
+		if valid && credential.SecondaryFailures == 0 && credential.SecondaryLockedUntil == 0 {
+			return nil
+		}
+		failures, until := 0, int64(0)
+		if !valid {
+			failures = credential.SecondaryFailures + 1
+			if failures >= common.MaxFailAttempts {
+				failures, until = 0, now+common.LockoutDuration
+			}
+		}
+		return tx.Table("users").Where("id = ?", userID).Updates(map[string]any{
+			"secondary_failures": failures, "secondary_locked_until": until,
+		}).Error
+	})
+	return valid, err
+}
+
+// UpdateSecondaryPassword changes an already authorized user's credential.
+// A nil password changes only the mode. An empty value explicitly disables it.
+func UpdateSecondaryPassword(identity AuthSessionIdentity, value *string, mode string, enrolled, passkeyEnabled bool) error {
+	if mode != SecondaryAny && mode != SecondaryFactorFirst && mode != SecondaryPasswordFirst {
+		return ErrSecondaryModeInvalid
+	}
+	var password string
+	if value != nil {
+		password = *value
+	}
+	if password == "" && (!enrolled || (value != nil && mode != SecondaryAny)) {
+		return ErrAccountPasswordState
+	}
+	var hash string
+	if password != "" {
+		var err error
+		hash, err = common.HashAccountPassword(password)
+		if err != nil {
+			return err
+		}
+	}
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		if err := ValidateAuthSessionWithTx(tx, identity); err != nil {
+			return err
+		}
+		if mode != SecondaryAny {
+			state, err := getUserVerificationState(tx, identity.UserID, false)
+			if err != nil {
+				return err
+			}
+			if !(state.HasTwoFA && !state.TwoFALocked || state.HasPasskey && passkeyEnabled) {
+				return ErrSecondaryFactorRequired
+			}
+		}
+		var current struct{ Password, SecondaryPasswordHash string }
+		if err := tx.Model(&User{}).Select("password", "secondary_password_hash").Where("id = ?", identity.UserID).Take(&current).Error; err != nil {
+			return err
+		}
+		if enrolled != (current.SecondaryPasswordHash != "") {
+			return ErrAccountPasswordState
+		}
+		if password != "" && current.Password != "" && common.ValidatePasswordAndHash(password, current.Password) {
+			return ErrSecondaryPasswordSame
+		}
+		if password != "" && enrolled && common.ValidatePasswordAndHash(password, current.SecondaryPasswordHash) {
+			return common.ErrAccountPasswordSame
+		}
+		if _, err := IncrementUserAuthVersionWithTx(tx, identity.UserID); err != nil {
+			return err
+		}
+		changes := map[string]any{"secondary_mode": mode}
+		if value != nil {
+			changes["secondary_password_hash"] = hash
+			changes["secondary_failures"] = 0
+			changes["secondary_locked_until"] = 0
+		}
+		return tx.Table("users").Where("id = ?", identity.UserID).Updates(changes).Error
+	})
+	if err != nil {
+		return err
+	}
+	return PublishUserAuthCache(identity.UserID)
+}
 
 // ChangeUserPassword rechecks the authorized session, password state and current
 // password under the same user lock as the credential update. Only self-profile
@@ -39,6 +163,9 @@ func ChangeUserPassword(identity AuthSessionIdentity, update *User, firstPasswor
 		}
 		if current.Password != "" && common.ValidatePasswordAndHash(update.Password, current.Password) {
 			return common.ErrAccountPasswordSame
+		}
+		if err := checkDistinctLoginPassword(tx, identity.UserID, update.Password); err != nil {
+			return err
 		}
 		changes := map[string]any{"password": hash}
 		if update.Username != "" {

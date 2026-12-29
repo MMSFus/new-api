@@ -47,6 +47,7 @@ const methodLabels: Record<VerificationMethod, string> = {
   '2fa': 'Authenticator code',
   passkey: 'Passkey',
   password: 'Password',
+  secondary_password: 'Secondary password',
   oauth: 'Linked account',
   session: 'Login session',
 }
@@ -64,7 +65,7 @@ export function SecureVerificationDialog(props: SecureVerificationDialogProps) {
   const acceptsBackupCode =
     state.request.scope !== '2fa.backup_codes.regenerate'
   let canVerify = state.phase === 'ready' && Boolean(input)
-  if (input?.method === 'password') {
+  if (input?.method === 'password' || input?.method === 'secondary_password') {
     canVerify = canVerify && input.password.length > 0
   }
   if (input?.method === '2fa') {
@@ -80,6 +81,7 @@ export function SecureVerificationDialog(props: SecureVerificationDialogProps) {
       case '2fa':
         props.onInputChange({ method, code: '' })
         break
+      case 'secondary_password':
       case 'password':
         props.onInputChange({ method, password: '' })
         break
@@ -156,6 +158,13 @@ export function SecureVerificationDialog(props: SecureVerificationDialogProps) {
           }}
           className='space-y-4 py-2'
         >
+          {(ready.requirements.two_steps || ready.requirements.step) && (
+            <p className='text-muted-foreground text-sm' role='status'>
+              {ready.requirements.step === 2
+                ? t('Step 2 of 2')
+                : t('Step 1 of 2')}
+            </p>
+          )}
           {!input ? (
             <div className='space-y-2 text-sm'>
               <p>{t('No verification method is available for this action.')}</p>
@@ -170,7 +179,7 @@ export function SecureVerificationDialog(props: SecureVerificationDialogProps) {
             </div>
           ) : (
             <Tabs value={input.method} onValueChange={selectMethod}>
-              <TabsList>
+              <TabsList className='h-auto max-w-full flex-wrap'>
                 {ready.requirements.methods.map((option) => (
                   <TabsTrigger
                     key={option.method}
@@ -181,23 +190,28 @@ export function SecureVerificationDialog(props: SecureVerificationDialogProps) {
                   </TabsTrigger>
                 ))}
               </TabsList>
-              <TabsContent value='password' className='space-y-2'>
-                <Label htmlFor={inputId}>{t('Password')}</Label>
-                <Input
-                  id={inputId}
-                  type='password'
-                  autoComplete='current-password'
-                  autoFocus
-                  disabled={verifying}
-                  value={input.method === 'password' ? input.password : ''}
-                  onChange={(event) =>
-                    props.onInputChange({
-                      method: 'password',
-                      password: event.target.value,
-                    })
-                  }
-                />
-              </TabsContent>
+              {(input.method === 'password' ||
+                input.method === 'secondary_password') && (
+                <TabsContent value={input.method} className='space-y-2'>
+                  <Label htmlFor={inputId}>
+                    {t(methodLabels[input.method])}
+                  </Label>
+                  <Input
+                    id={inputId}
+                    type='password'
+                    autoComplete='current-password'
+                    autoFocus
+                    disabled={verifying}
+                    value={input.password}
+                    onChange={(event) =>
+                      props.onInputChange({
+                        method: input.method,
+                        password: event.target.value,
+                      })
+                    }
+                  />
+                </TabsContent>
+              )}
               <TabsContent value='2fa' className='space-y-2'>
                 <Label htmlFor={inputId}>
                   {acceptsBackupCode

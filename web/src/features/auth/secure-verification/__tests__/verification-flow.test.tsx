@@ -569,3 +569,130 @@ it('verifies with the clicked provider when several linked accounts are availabl
     screen.getByRole('button', { name: 'Continue with Linux DO' })
   ).toBeDisabled()
 })
+
+it('keeps the administrator action pending until both steps verify the same target', async () => {
+  const user = userEvent.setup()
+  const result = vi.fn()
+  const operation = {
+    scope: 'admin.user.update' as const,
+    context: { user_id: 19 },
+  }
+  const expires_at = Math.floor(Date.now() / 1000) + 60
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        ...passwordRequirements,
+        scope: operation.scope,
+        two_steps: true,
+        methods: [{ method: 'secondary_password', available: true }],
+      },
+    },
+  })
+  const final = {
+    proof_token: 'complete',
+    scope: operation.scope,
+    method: '2fa',
+    expires_at,
+  }
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: {
+          method: 'secondary_password',
+          scope: operation.scope,
+          expires_at,
+          next: {
+            step: 2,
+            flow_token: 'intermediate',
+            require_verification: true,
+            expires_at,
+            methods: [{ method: '2fa', available: true }],
+          },
+        },
+      },
+    })
+    .mockResolvedValueOnce({ data: { success: true, data: final } })
+  render(<Harness operation={operation} onResult={result} />)
+  await user.click(screen.getByRole('button', { name: 'Protected action' }))
+  expect(await screen.findByText('Step 1 of 2')).toBeVisible()
+  await user.type(
+    screen.getByLabelText('Secondary password', { selector: 'input' }),
+    ' keep spaces '
+  )
+  await user.click(screen.getByRole('button', { name: 'Verify' }))
+  expect(await screen.findByText('Step 2 of 2')).toBeVisible()
+  expect(result).not.toHaveBeenCalled()
+  expect(post.mock.calls[0][1]).toEqual({
+    ...operation,
+    method: 'secondary_password',
+    password: ' keep spaces ',
+  })
+  await user.type(
+    screen.getByLabelText('Authenticator code or backup code'),
+    '123456'
+  )
+  await user.click(screen.getByRole('button', { name: 'Verify' }))
+  await waitFor(() => expect(result).toHaveBeenCalledExactlyOnceWith(final))
+  expect(post.mock.calls[1][1]).toEqual({
+    ...operation,
+    method: '2fa',
+    code: '123456',
+    step_token: 'intermediate',
+  })
+})
+
+it('uses the rotated login challenge for the secondary password and cancels without a session', async () => {
+  const user = userEvent.setup()
+  const result = vi.fn()
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: {
+          step: 2,
+          flow_token: 'next-login',
+          require_verification: true,
+          expires_at: Math.floor(Date.now() / 1000) + 60,
+          methods: [{ method: 'secondary_password', available: true }],
+        },
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        success: false,
+        message: 'Verification failed. Please try again.',
+      },
+    })
+  render(<LoginHarness onResult={result} />)
+  await user.click(screen.getByRole('button', { name: 'Continue sign-in' }))
+  await user.click(
+    await screen.findByRole('tab', { name: 'Authenticator code' })
+  )
+  await user.type(
+    screen.getByLabelText('Authenticator code or backup code'),
+    '123456'
+  )
+  await user.click(screen.getByRole('button', { name: 'Verify' }))
+  const field = await screen.findByLabelText('Secondary password', {
+    selector: 'input',
+  })
+  expect(result).not.toHaveBeenCalled()
+  await user.type(field, 'incorrect')
+  await user.click(screen.getByRole('button', { name: 'Verify' }))
+  await screen.findByRole('alert')
+  expect(field).toHaveValue('')
+  expect(post.mock.calls[1].slice(0, 2)).toEqual([
+    '/api/user/login/verify',
+    {
+      flow_token: 'next-login',
+      method: 'secondary_password',
+      password: 'incorrect',
+    },
+  ])
+  await user.click(screen.getByRole('button', { name: 'Cancel' }))
+  await waitFor(() => expect(result).toHaveBeenCalledExactlyOnceWith(null))
+})

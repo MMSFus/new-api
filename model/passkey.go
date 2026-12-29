@@ -280,6 +280,13 @@ func deletePasskeyWithAuthVersion(userID int, identity *AuthSessionIdentity) err
 				return err
 			}
 		}
+		state, err := getUserVerificationState(tx, userID, true)
+		if err != nil {
+			return err
+		}
+		if state.HasSecondaryPassword && state.SecondaryMode != SecondaryAny && (!state.HasTwoFA || state.TwoFALocked) {
+			return ErrSecondaryFactorRequired
+		}
 		var credential PasskeyCredential
 		if err := lockForUpdate(tx).Where("user_id = ?", userID).First(&credential).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {

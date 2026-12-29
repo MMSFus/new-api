@@ -36,6 +36,7 @@ import { STATUS_QUERY_KEY } from '@/lib/status-query'
 
 import { AccountBindings } from '../components/account-bindings'
 import { PasskeyCard } from '../components/passkey-card'
+import { SecondaryPasswordCard } from '../components/secondary-password-card'
 import { TwoFACard } from '../components/two-fa-card'
 
 const credentialsDescriptor = Object.getOwnPropertyDescriptor(
@@ -729,3 +730,73 @@ it.each(['wrong code', 'response lost'] as const)(
     ).not.toBeInTheDocument()
   }
 )
+
+it('changes the verification order only after proving the current policy', async () => {
+  const user = userEvent.setup()
+  vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+    data: {
+      success: true,
+      data:
+        url === '/api/verify/methods'
+          ? {
+              scope: 'secondary_password.mode',
+              methods: [{ method: 'secondary_password', available: true }],
+              oauth_providers: [],
+              password_encryption_enabled: false,
+            }
+          : {
+              enabled: true,
+              mode: 'any',
+              locked: false,
+              password_encryption_enabled: false,
+            },
+    },
+  }))
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: {
+          proof_token: 'order-proof',
+          method: 'secondary_password',
+          scope: 'secondary_password.mode',
+          expires_at: expiresAt(),
+        },
+      },
+    })
+    .mockResolvedValueOnce({ data: { success: true, data: {} } })
+  render(
+    <QueryClientProvider client={client}>
+      <SecondaryPasswordCard />
+    </QueryClientProvider>
+  )
+  await user.click(
+    await screen.findByRole('button', { name: 'Verification order' })
+  )
+  await user.selectOptions(
+    await screen.findByRole('combobox'),
+    'password_first'
+  )
+  await user.click(screen.getByRole('button', { name: 'Save' }))
+  const verify = await screen.findByRole('dialog', {
+    name: 'Security verification',
+  })
+  expect(post).not.toHaveBeenCalled()
+  await user.type(
+    within(verify).getByLabelText('Secondary password', { selector: 'input' }),
+    'current secondary'
+  )
+  await user.click(within(verify).getByRole('button', { name: 'Verify' }))
+  await waitFor(() =>
+    expect(post).toHaveBeenLastCalledWith(
+      '/api/user/secondary-password',
+      { scope: 'secondary_password.mode', mode: 'password_first' },
+      expect.objectContaining({
+        headers: { 'X-Security-Proof': 'order-proof' },
+        acceptAuthRotation: true,
+        singleUseAuthorization: true,
+      })
+    )
+  )
+})

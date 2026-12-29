@@ -19,6 +19,11 @@ const (
 	VerificationMethodTwoFA              = "2fa"
 	VerificationMethodPasskey            = "passkey"
 	VerificationMethodPassword           = "password"
+	VerificationMethodSecondaryPassword  = "secondary_password"
+	VerificationScopeSecondarySetup      = "secondary_password.setup"
+	VerificationScopeSecondaryMode       = "secondary_password.mode"
+	VerificationScopeSecondaryChange     = "secondary_password.change"
+	VerificationScopeSecondaryDisable    = "secondary_password.disable"
 	VerificationMethodOAuth              = "oauth"
 	VerificationMethodSession            = "session"
 	VerificationScopeChannelKeyRead      = "channel.key.read"
@@ -260,6 +265,7 @@ func BindVerificationOperation(operation VerificationOperation) (VerificationBin
 		}
 		normalized = context
 	case VerificationScopePasskeyRegister, VerificationScopePasskeyDelete, VerificationScopeTwoFASetup,
+		VerificationScopeSecondarySetup, VerificationScopeSecondaryMode, VerificationScopeSecondaryChange, VerificationScopeSecondaryDisable,
 		VerificationScopeTwoFADisable, VerificationScopeTwoFABackupCodes,
 		VerificationScopePasswordSet, VerificationScopePasswordChange, VerificationScopeAccountDelete:
 		if len(fields) != 0 {
@@ -283,10 +289,11 @@ func BindVerificationOperation(operation VerificationOperation) (VerificationBin
 }
 
 type SecurityProof struct {
-	ProofToken string `json:"proof_token"`
-	ExpiresAt  int64  `json:"expires_at"`
-	Method     string `json:"method"`
-	Scope      string `json:"scope"`
+	ProofToken string          `json:"proof_token,omitempty"`
+	Next       *LoginChallenge `json:"next,omitempty"`
+	ExpiresAt  int64           `json:"expires_at"`
+	Method     string          `json:"method"`
+	Scope      string          `json:"scope"`
 }
 
 type VerificationMethodOption struct {
@@ -302,10 +309,51 @@ type VerificationOAuthProvider struct {
 }
 
 type VerificationRequirements struct {
+	NextMethods               []VerificationMethodOption  `json:"-"`
+	TwoSteps                  bool                        `json:"two_steps,omitempty"`
 	Scope                     string                      `json:"scope"`
 	Methods                   []VerificationMethodOption  `json:"methods"`
 	OAuthProviders            []VerificationOAuthProvider `json:"oauth_providers"`
 	PasswordEncryptionEnabled bool                        `json:"password_encryption_enabled"`
+}
+
+func requiresBoth(state model.UserVerificationState) bool {
+	return state.HasSecondaryPassword && state.SecondaryMode != model.SecondaryAny
+}
+
+// verificationSteps is shared by primary sign-in and session-bound operations.
+// A missing or unavailable required factor never downgrades a two-step policy.
+func verificationSteps(scope string, state model.UserVerificationState) (first, second []VerificationMethodOption, err error) {
+	options, err := securityVerificationPolicy(scope, state)
+	if err != nil || !requiresBoth(state) {
+		return options, nil, err
+	}
+	if state.SecondaryMode != model.SecondaryPasswordFirst && state.SecondaryMode != model.SecondaryFactorFirst {
+		return nil, nil, ErrVerificationUnavailable
+	}
+	for _, option := range options {
+		if (option.Method == VerificationMethodSecondaryPassword) == (state.SecondaryMode == model.SecondaryPasswordFirst) {
+			first = append(first, option)
+		} else {
+			second = append(second, option)
+		}
+	}
+	if len(first) == 0 || len(second) == 0 {
+		return nil, nil, ErrVerificationUnavailable
+	}
+	return first, second, nil
+}
+
+func requireAvailableMethod(options []VerificationMethodOption, method string) error {
+	for _, option := range options {
+		if option.Method == method {
+			if !option.Available {
+				return ErrVerificationUnavailable
+			}
+			return nil
+		}
+	}
+	return ErrProofMethod
 }
 
 // securityVerificationPolicy is the only operation-to-method policy. Device
@@ -318,13 +366,20 @@ func securityVerificationPolicy(scope string, state model.UserVerificationState)
 	if state.HasPasskey {
 		methods = append(methods, VerificationMethodPasskey)
 	}
+	if state.HasSecondaryPassword {
+		methods = append(methods, VerificationMethodSecondaryPassword)
+	}
 	switch scope {
+	case VerificationScopeSecondaryMode, VerificationScopeSecondaryChange, VerificationScopeSecondaryDisable:
+		if !state.HasSecondaryPassword {
+			return nil, model.ErrAccountPasswordState
+		}
 	case VerificationScopeChannelKeyRead, VerificationScopePasskeyDelete, VerificationScopeLogin:
 	case VerificationScopeTwoFADisable, VerificationScopeTwoFABackupCodes:
 		if !state.HasTwoFA {
 			return nil, model.ErrTwoFANotEnabled
 		}
-	case VerificationScopePasskeyRegister, VerificationScopeTwoFASetup,
+	case VerificationScopePasskeyRegister, VerificationScopeTwoFASetup, VerificationScopeSecondarySetup,
 		VerificationScopeAccessTokenGenerate, VerificationScopeAccessTokenUpdate, VerificationScopeAccessTokenRevoke,
 		VerificationScopeAccountBind, VerificationScopeAccountUnbind,
 		VerificationScopePasswordSet, VerificationScopePasswordChange, VerificationScopeAccountDelete,
@@ -333,6 +388,9 @@ func securityVerificationPolicy(scope string, state model.UserVerificationState)
 		VerificationScopeAdminUserTwoFADisable, VerificationScopeAdminUserBindingClear:
 		if scope == VerificationScopeAccountDelete && state.Role == common.RoleRootUser {
 			return nil, ErrVerificationForbidden
+		}
+		if scope == VerificationScopeSecondarySetup && state.HasSecondaryPassword {
+			return nil, model.ErrAccountPasswordState
 		}
 		if scope == VerificationScopeTwoFASetup && state.HasTwoFA {
 			return nil, model.ErrTwoFAAlreadyEnabled
@@ -353,6 +411,9 @@ func securityVerificationPolicy(scope string, state model.UserVerificationState)
 	options := make([]VerificationMethodOption, 0, len(methods))
 	for _, method := range methods {
 		option := VerificationMethodOption{Method: method, Available: true}
+		if method == VerificationMethodSecondaryPassword && state.SecondaryLocked {
+			option.Available, option.Reason = false, "Secondary password locked. Try again in 5 minutes."
+		}
 		if method == VerificationMethodTwoFA && state.TwoFALocked {
 			option.Available, option.Reason = false, ErrVerificationLocked.Error()
 		}
@@ -384,15 +445,16 @@ func GetVerificationRequirements(identity AuthIdentity, scope string) (*Verifica
 	if err := requireAccessTokenVerificationScope(identity, scope); err != nil {
 		return nil, err
 	}
-	methods, err := securityVerificationPolicy(scope, *state)
+	methods, next, err := verificationSteps(scope, *state)
 	if err != nil {
 		return nil, err
 	}
-	requirements := &VerificationRequirements{Scope: scope, Methods: methods, OAuthProviders: []VerificationOAuthProvider{}, PasswordEncryptionEnabled: common.PasswordLoginEncryptionEnabled}
+	requirements := &VerificationRequirements{Scope: scope, Methods: methods, NextMethods: next, TwoSteps: len(next) > 0, OAuthProviders: []VerificationOAuthProvider{}, PasswordEncryptionEnabled: common.PasswordLoginEncryptionEnabled}
 	for i := range methods {
 		if methods[i].Method == VerificationMethodPassword && !common.PasswordLoginEnabled {
 			switch scope {
-			case VerificationScopeAccountBind, VerificationScopeAccountUnbind, VerificationScopePasswordSet, VerificationScopePasswordChange, VerificationScopeAccountDelete,
+			case VerificationScopeSecondarySetup,
+				VerificationScopeAccountBind, VerificationScopeAccountUnbind, VerificationScopePasswordSet, VerificationScopePasswordChange, VerificationScopeAccountDelete,
 				VerificationScopeAdminUserCreate, VerificationScopeAdminUserUpdate, VerificationScopeAdminUserDelete,
 				VerificationScopeAdminUserManage, VerificationScopeAdminUserPasskeyReset,
 				VerificationScopeAdminUserTwoFADisable, VerificationScopeAdminUserBindingClear:
@@ -474,28 +536,87 @@ func RequireVerificationMethod(identity AuthIdentity, scope, method string) (*Ve
 	if err != nil {
 		return nil, err
 	}
-	for _, option := range requirements.Methods {
-		if option.Method != method {
-			continue
-		}
-		if !option.Available {
-			return nil, ErrVerificationUnavailable
-		}
-		return requirements, nil
+	if err := requireAvailableMethod(requirements.Methods, method); err != nil {
+		return nil, err
 	}
-	return nil, ErrProofMethod
+	return requirements, nil
 }
 
-// CompleteSecurityVerification runs after the concrete authentication ceremony.
-// Recheck the session and policy after potentially slow external authentication.
-func CompleteSecurityVerification(identity AuthIdentity, binding VerificationBinding, method string) (*SecurityProof, error) {
+// Intermediate signatures use a scope that BindVerificationOperation never accepts.
+// A first-step token therefore cannot authorize the final operation.
+func stepBinding(binding VerificationBinding) VerificationBinding {
+	binding.Scope = "step:" + binding.Scope
+	return binding
+}
+
+// CheckVerificationStep checks the current stage before a Passkey ceremony.
+func CheckVerificationStep(identity AuthIdentity, binding VerificationBinding, method, stepToken string) error {
+	_, _, err := requireVerificationStep(identity, binding, method, stepToken)
+	return err
+}
+
+func requireVerificationStep(identity AuthIdentity, binding VerificationBinding, method, stepToken string) (*VerificationRequirements, *authClaims, error) {
+	if stepToken == "" {
+		req, err := RequireVerificationMethod(identity, binding.Scope, method)
+		return req, nil, err
+	}
+	claims, err := verifySecurityProof(stepToken, identity, stepBinding(binding))
+	if err != nil {
+		return nil, nil, model.ErrAuthFlowInvalid
+	}
+	req, err := RequireVerificationMethod(identity, binding.Scope, claims.Method)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := requireAvailableMethod(req.NextMethods, method); err != nil {
+		return nil, nil, err
+	}
+	if _, err := model.GetAuthFlow(claims.ID, model.AuthFlowMatch{Purpose: model.AuthFlowPurposeSecurityProof, UserId: identity.UserID, SessionId: identity.SessionID}); err != nil {
+		return nil, nil, err
+	}
+	return req, claims, nil
+}
+
+// A final proof carries the whole ordered method sequence. Recheck both methods
+// when consuming it, including authorizations retained by enrollment flows.
+func requireCompletedMethods(identity AuthIdentity, scope, sequence string) error {
+	first, second, hasSecond := strings.Cut(sequence, "+")
+	req, err := RequireVerificationMethod(identity, scope, first)
+	if err != nil {
+		return err
+	}
+	if req.TwoSteps != hasSecond {
+		return ErrProofMethod
+	}
+	if hasSecond {
+		return requireAvailableMethod(req.NextMethods, second)
+	}
+	return nil
+}
+
+// CompleteSecurityVerification rechecks the session and policy after a ceremony.
+func CompleteSecurityVerification(identity AuthIdentity, binding VerificationBinding, method, stepToken string) (*SecurityProof, error) {
 	if err := ValidateStepUpIdentity(identity); err != nil {
 		return nil, err
 	}
-	if _, err := RequireVerificationMethod(identity, binding.Scope, method); err != nil {
+	req, previous, err := requireVerificationStep(identity, binding, method, stepToken)
+	if err != nil {
 		return nil, err
 	}
-	token, expiresAt, err := IssueSecurityProof(identity, method, binding)
+	sequence := method
+	if previous != nil {
+		if _, err := model.ConsumeAuthFlow(previous.ID, model.AuthFlowMatch{Purpose: model.AuthFlowPurposeSecurityProof, UserId: identity.UserID, SessionId: identity.SessionID}); err != nil {
+			return nil, err
+		}
+		sequence = previous.Method + "+" + method
+	} else if req.TwoSteps {
+		token, expires, err := IssueSecurityProof(identity, method, stepBinding(binding))
+		if err != nil {
+			return nil, err
+		}
+		return &SecurityProof{Method: method, Scope: binding.Scope, ExpiresAt: expires, Next: &LoginChallenge{RequireVerification: true, FlowToken: token, ExpiresAt: expires, Methods: req.NextMethods, PasswordEncryptionEnabled: req.PasswordEncryptionEnabled, Step: 2}}, nil
+	}
+	token, expiresAt, err := IssueSecurityProof(identity, sequence, binding)
 	if err != nil {
 		return nil, err
 	}
@@ -516,7 +637,7 @@ func ConsumeOperationProof(raw string, identity AuthIdentity, operation Verifica
 	if err := ValidateStepUpIdentity(identity); err != nil {
 		return nil, err
 	}
-	if _, err := RequireVerificationMethod(identity, binding.Scope, claims.Method); err != nil {
+	if err := requireCompletedMethods(identity, binding.Scope, claims.Method); err != nil {
 		return nil, err
 	}
 	flow, err := model.ConsumeAuthFlowWithAction(claims.ID, model.AuthFlowMatch{
@@ -556,11 +677,11 @@ func ValidateFlowAuthorization(identity AuthIdentity, operation VerificationOper
 	if err := ValidateStepUpIdentity(identity); err != nil {
 		return err
 	}
-	_, err = RequireVerificationMethod(identity, binding.Scope, authorization.Method)
-	return err
+	return requireCompletedMethods(identity, binding.Scope, authorization.Method)
 }
 
 type VerificationInput struct {
+	StepToken         string          `json:"step_token,omitempty"`
 	Method            string          `json:"method"`
 	Scope             string          `json:"scope"`
 	Context           json.RawMessage `json:"context,omitempty"`
@@ -570,23 +691,51 @@ type VerificationInput struct {
 	EncryptionKeyID   string          `json:"encryption_key_id,omitempty"`
 }
 
+// SubmittedPassword uses the site's password transport policy for sign-in,
+// step-up, and credential management without normalizing the input.
+func (input VerificationInput) SubmittedPassword() (string, error) {
+	if !common.PasswordLoginEncryptionEnabled {
+		return input.Password, nil
+	}
+	password, err := common.DecryptPassword(input.PasswordEncrypted, input.EncryptionKeyID)
+	if err != nil {
+		return "", ErrVerificationFailed
+	}
+	return password, nil
+}
+
+func verifySecondaryPassword(userID int, version int64, input VerificationInput) error {
+	password, err := input.SubmittedPassword()
+	if err != nil {
+		return err
+	}
+	valid, err := model.VerifySecondaryPassword(userID, version, password)
+	if err != nil {
+		return err
+	}
+	if !valid {
+		return ErrVerificationFailed
+	}
+	return nil
+}
+
 func VerifySecurityInput(identity AuthIdentity, input VerificationInput) (*SecurityProof, error) {
 	binding, err := BindVerificationOperation(VerificationOperation{Scope: input.Scope, Context: input.Context})
 	if err != nil {
 		return nil, err
 	}
-	if _, err := RequireVerificationMethod(identity, input.Scope, input.Method); err != nil {
+	if err := CheckVerificationStep(identity, binding, input.Method, input.StepToken); err != nil {
 		return nil, err
 	}
 	switch input.Method {
+	case VerificationMethodSecondaryPassword:
+		if err := verifySecondaryPassword(identity.UserID, identity.UserAuthVersion, input); err != nil {
+			return nil, err
+		}
 	case VerificationMethodPassword:
-		password := input.Password
-		if common.PasswordLoginEncryptionEnabled {
-			var err error
-			password, err = common.DecryptPassword(input.PasswordEncrypted, input.EncryptionKeyID)
-			if err != nil {
-				return nil, ErrVerificationFailed
-			}
+		password, err := input.SubmittedPassword()
+		if err != nil {
+			return nil, err
 		}
 		user, err := model.GetUserById(identity.UserID, true)
 		if err != nil {
@@ -613,7 +762,7 @@ func VerifySecurityInput(identity AuthIdentity, input VerificationInput) (*Secur
 	default:
 		return nil, ErrProofMethod
 	}
-	return CompleteSecurityVerification(identity, binding, input.Method)
+	return CompleteSecurityVerification(identity, binding, input.Method, input.StepToken)
 }
 
 // VerifyTwoFactorCode classifies the input before verification so one failed
