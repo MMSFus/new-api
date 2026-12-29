@@ -47,10 +47,11 @@ const (
 // client got.
 type responseCapture struct {
 	gin.ResponseWriter
-	socket  bool
-	mu      sync.Mutex
-	kept    []byte
-	written int64
+	socket   bool
+	mu       sync.Mutex
+	kept     []byte
+	written  int64
+	replyErr *types.NewAPIError
 }
 
 // event keeps one WebSocket message the client got, as an event stream
@@ -238,15 +239,16 @@ func Report(c *gin.Context, format types.RelayFormat, info *relaycommon.RelayInf
 	}
 	var targets []reportTarget
 	for _, instance := range plan.scope(jsplugin.ReportHook, call.Group, call.Model, call.channelType(), call.Bound) {
-		if plugin := plan.plugins[instance.Plugin]; plugin != nil && slices.Contains(plugin.TransformHooks(), jsplugin.ReportHook) {
-			targets = append(targets, reportTarget{plugin: plugin, instance: instance})
-		}
+		targets = append(targets, reportTarget{plugin: plan.plugins[instance.Plugin], instance: instance})
 	}
 	if len(targets) == 0 {
 		return
 	}
 
 	plan.response.mu.Lock()
+	if plan.response.replyErr != nil {
+		apiErr = plan.response.replyErr
+	}
 	kept, written := plan.response.kept[:len(plan.response.kept):len(plan.response.kept)], plan.response.written
 	plan.response.mu.Unlock()
 	var storage common.BodyStorage

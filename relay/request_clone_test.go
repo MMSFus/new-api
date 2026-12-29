@@ -13,14 +13,21 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/relay/requestplugin"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/model_setting"
+	"github.com/QuantumNous/new-api/setting/request_plugin_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/jinzhu/copier"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 func TestRequestDeepCopyResponses(t *testing.T) {
@@ -281,6 +288,63 @@ func assertRequestCloneIsolation[T any](t *testing.T, body string, mutate func(*
 	retry, err := common.DeepCopy(&src)
 	require.NoError(t, err)
 	assert.Equal(t, &want, retry)
+}
+
+// The same channel scope must apply on both sides of the HTTP round trip,
+// even though Reply is installed before PrepareResponsesRequest initializes the channel.
+func TestResponsesRequestPluginRoundTrip(t *testing.T) {
+	service.InitHttpClient()
+	plugin, err := jsplugin.DefaultRegistry.Register(`export const meta = {apiVersion: 1, key: "rp-roundtrip", name: "Round trip", version: "1.0.0", author: {name: "Test"}, scope: {channelTypes: [1]}};
+export function outbound() {
+  return {action: "continue", effects: [
+    {type: "json.patch", ops: [{op: "replace", path: "/input", value: "forwarded"}]},
+    {type: "header.patch", set: {"X-Vendor": "one"}}]};
+}
+export function reply(ctx, res) {
+  return {action: "continue", mask: [{index: res.outputs[0].index, start: 0, end: 5, category: "word"}]};
+}`, jsplugin.Options{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = jsplugin.DefaultRegistry.Unregister(plugin.Meta.Key) })
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{request_plugin_setting.InstancesOption: `[
+		{"id":"roundtrip","name":"Round trip","plugin":"rp-roundtrip","enabled":true,"plugin_scope":{"channel_types":[1]}}]`}))
+	t.Cleanup(func() {
+		require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{request_plugin_setting.InstancesOption: "[]"}))
+	})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		assert.NoError(t, err)
+		assert.Equal(t, "/v1/responses", r.URL.Path)
+		assert.Equal(t, "one", r.Header.Get("X-Vendor"))
+		assert.Equal(t, "forwarded", gjson.GetBytes(body, "input").Str)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"resp_1","object":"response","status":"completed","model":"gpt-4o","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"alpha beta"}]}]}`)
+	}))
+	t.Cleanup(upstream.Close)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"model":"gpt-4o","input":"original"}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	t.Cleanup(func() { common.CleanupBodyStorage(c) })
+	common.SetContextKey(c, constant.ContextKeyOriginalModel, "gpt-4o")
+	common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeOpenAI)
+	common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, upstream.URL)
+	_, _, apiErr := requestplugin.Ingress(c, types.RelayFormatOpenAIResponses)
+	require.Nil(t, apiErr)
+	req, err := helper.GetAndValidateResponsesRequest(c)
+	require.NoError(t, err)
+	info := relaycommon.GenRelayInfoResponses(c, req)
+	finish := requestplugin.Reply(c, info.RelayFormat, info)
+	adaptor, body, closer, apiErr := PrepareResponsesRequest(c, info, req)
+	require.Nil(t, apiErr)
+	defer closer.Close()
+	response, err := adaptor.DoRequest(c, info, body)
+	require.NoError(t, err)
+	_, apiErr = adaptor.DoResponse(c, response.(*http.Response), info)
+	finish()
+	require.Nil(t, apiErr)
+	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.Equal(t, "*** beta", gjson.Get(recorder.Body.String(), "output.0.content.0.text").Str)
+	assert.JSONEq(t, `"original"`, string(req.Input), "retries must start with the original input")
 }
 
 func TestBorrowedResponsesRequestRetryBodies(t *testing.T) {

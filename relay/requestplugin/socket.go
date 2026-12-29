@@ -283,7 +283,7 @@ func (r *Realtime) ClientEvent(eventType string, message []byte) (patched []byte
 	}
 	call := r.call
 	call.Stage, call.Format, call.Body = StageIngress, string(types.RelayFormatOpenAIResponses), view
-	outcome := r.plan.Run(r.ctx, call)
+	outcome := r.plan.runScoped(r.ctx, call, r.ingress)
 	r.add(auditSteps(outcome), outcome.Record)
 	apiErr := settle(r.c, outcome)
 	if apiErr == nil && !bytes.Equal(outcome.Body, view) {

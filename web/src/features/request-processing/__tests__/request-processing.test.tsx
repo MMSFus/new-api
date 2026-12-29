@@ -638,6 +638,40 @@ test('an instance whose plugin is disabled or removed is marked in the list', as
   expect(within(rows[0]).queryByText('Plugin disabled')).toBeNull()
 })
 
+test('editing waits for plugin options and retries a failed load with the saved config', async () => {
+  const user = userEvent.setup()
+  const get = vi.mocked(api.get)
+  const original = get.getMockImplementation()
+  if (!original) throw new Error('Missing API mock')
+  let fail = true
+  let finish!: () => void
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve
+  })
+  get.mockImplementation(async (url, config) => {
+    if (url === '/api/task_plugin_options' && fail) {
+      await pending
+      throw new Error('Options unavailable')
+    }
+    return original(url, config)
+  })
+  renderInstances()
+  const edit = await screen.findByRole('button', { name: 'Edit Block secrets' })
+  const add = screen.getByRole('button', { name: 'Add' })
+  expect(edit).toBeDisabled()
+  expect(add).toBeDisabled()
+  finish()
+  expect(await screen.findByText('Failed to load plugins')).toBeVisible()
+  expect(edit).toBeDisabled()
+  expect(add).toBeDisabled()
+  expect(screen.queryByText('Plugin disabled')).toBeNull()
+  fail = false
+  await user.click(screen.getByRole('button', { name: 'Retry' }))
+  await waitFor(() => expect(edit).toBeEnabled())
+  expect(add).toBeEnabled()
+  await user.click(edit)
+  expect(await screen.findByDisplayValue('No')).toBeVisible()
+})
 const scopedPlugin: TaskPluginOption = {
   key: 'scoped-filter',
   name: 'Scoped filter',
