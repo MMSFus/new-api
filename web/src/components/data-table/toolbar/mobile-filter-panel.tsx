@@ -46,7 +46,7 @@ export function DataTableMobileFilterPanel(
       open={open}
       onOpenChange={setOpen}
       className={cn(
-        'bg-card/50 flex min-w-0 flex-col rounded-lg border p-2.5',
+        'mobile-filters bg-card flex min-w-0 flex-col rounded-xl p-2.5',
         open && (props.compact ? 'gap-2.5' : 'gap-2'),
         props.className
       )}
@@ -56,7 +56,7 @@ export function DataTableMobileFilterPanel(
         className={cn(
           props.compact
             ? 'grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-2'
-            : 'flex items-center justify-end gap-1.5'
+            : 'flex min-w-0 flex-wrap items-center justify-end gap-1.5'
         )}
       >
         <CollapsibleTrigger
@@ -67,7 +67,7 @@ export function DataTableMobileFilterPanel(
               size='icon'
               className={cn(
                 'text-muted-foreground hover:text-foreground',
-                props.compact ? 'size-9' : 'mr-auto size-7'
+                props.compact ? 'size-9' : 'me-auto size-9'
               )}
             />
           }
@@ -85,9 +85,9 @@ export function DataTableMobileFilterPanel(
           role='group'
           aria-label={t('Actions')}
           className={cn(
-            'flex items-center justify-end gap-1.5',
+            'flex min-w-0 flex-wrap items-center justify-end gap-1.5',
             props.compact &&
-              'min-w-0 flex-wrap [&>button]:h-auto [&>button]:min-h-9 [&>button]:max-w-full [&>button]:[overflow-wrap:anywhere] [&>button]:whitespace-normal'
+              '[&>button]:h-auto [&>button]:min-h-9 [&>button]:max-w-full [&>button]:[overflow-wrap:anywhere] [&>button]:whitespace-normal'
           )}
         >
           {props.actions}

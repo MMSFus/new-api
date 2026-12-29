@@ -49,16 +49,18 @@ export function ValuePoints() {
   return (
     <section
       aria-label={t('Why choose us')}
-      className='border-border/60 border-y px-4 py-12 sm:px-6'
+      className='bg-card px-5 py-12 sm:px-8 lg:py-16'
     >
-      <ul className='mx-auto grid max-w-6xl grid-cols-1 gap-8 md:grid-cols-3'>
+      <ul className='mx-auto grid max-w-6xl grid-cols-1 gap-8 md:grid-cols-3 lg:gap-16'>
         {points.map((point) => (
-          <li key={point.title} className='flex gap-4'>
-            <span className='bg-primary/10 text-primary flex size-10 shrink-0 items-center justify-center rounded-lg'>
+          <li key={point.title} className='flex gap-4 md:flex-col md:gap-5'>
+            <span className='bg-accent text-primary flex size-12 shrink-0 items-center justify-center rounded-lg'>
               <point.icon className='size-5' aria-hidden='true' />
             </span>
-            <div className='min-w-0 space-y-1'>
-              <h2 className='font-semibold'>{point.title}</h2>
+            <div className='flex min-w-0 flex-col gap-2'>
+              <h2 className='text-lg font-semibold tracking-tight'>
+                {point.title}
+              </h2>
               <p className='text-muted-foreground text-sm leading-relaxed'>
                 {point.desc}
               </p>

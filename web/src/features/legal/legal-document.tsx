@@ -127,9 +127,11 @@ export function LegalDocument({
       {contentIsHtml ? (
         <RichContent mode='html' htmlVariant='isolated' content={rawContent} />
       ) : (
-        <div className='mx-auto max-w-4xl space-y-6 py-12'>
+        <div className='mx-auto flex max-w-3xl flex-col gap-8 py-12'>
           <div className='space-y-2'>
-            <h1 className='text-3xl font-semibold tracking-tight'>{title}</h1>
+            <h1 className='border-b pb-6 text-3xl font-semibold tracking-tight sm:text-4xl'>
+              {title}
+            </h1>
           </div>
 
           <RichContent

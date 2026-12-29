@@ -203,7 +203,7 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
           )}
         </DataTableMobileFilterPanel>
 
-        <DrawerContent className='max-h-[85dvh] p-0'>
+        <DrawerContent className='max-h-[calc(100dvh-env(safe-area-inset-top)-1rem)] p-0'>
           <div className='mx-auto flex w-full max-w-md flex-1 flex-col overflow-hidden'>
             <DrawerHeader className='border-border/70 border-b px-4 py-3 text-left'>
               <DrawerTitle>{t('Filter')}</DrawerTitle>
@@ -246,7 +246,7 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
   return (
     <div
       className={cn(
-        'bg-card/50 rounded-lg border p-2.5 sm:p-3',
+        'log-filters bg-card rounded-xl p-2.5 sm:p-3',
         props.className
       )}
     >
@@ -262,12 +262,12 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
       </div>
 
       {advancedOpen && props.advancedFilters && (
-        <div className='mt-2 grid grid-cols-1 gap-2 sm:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]'>
+        <div className='bg-muted/60 mt-3 grid grid-cols-1 gap-2 rounded-lg p-3 sm:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]'>
           {props.advancedFilters}
         </div>
       )}
 
-      <div className='mt-2 flex flex-wrap items-center gap-2'>
+      <div className='mt-3 flex flex-wrap items-center gap-2'>
         {props.stats}
         <div className='ms-auto flex flex-wrap items-center justify-end gap-1.5 sm:gap-2'>
           {props.actionStart}

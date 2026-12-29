@@ -70,9 +70,13 @@ export function SectionNavTabs(props: SectionNavTabsProps) {
       }}
       className={cn('max-w-full', props.className)}
     >
-      <TabsList className='max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto'>
+      <TabsList className='bg-card max-w-full flex-wrap justify-start gap-1 rounded-xl p-1 shadow-xs group-data-horizontal/tabs:h-auto'>
         {visibleTabs.map((tab) => (
-          <TabsTrigger key={tab.value} value={tab.value}>
+          <TabsTrigger
+            className='data-active:bg-accent data-active:text-accent-foreground min-h-8 px-3'
+            key={tab.value}
+            value={tab.value}
+          >
             {tab.label}
           </TabsTrigger>
         ))}

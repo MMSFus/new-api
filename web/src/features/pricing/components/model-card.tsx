@@ -87,10 +87,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       showRechargePrice,
       priceRate,
       usdExchangeRate,
-      groupRatioMultiplier: getDynamicDisplayGroupRatio(
-        model,
-        selectedGroup
-      ),
+      groupRatioMultiplier: getDynamicDisplayGroupRatio(model, selectedGroup),
     }),
     [
       model,
@@ -275,11 +272,11 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   }
 
   return (
-    <Card className='hover:ring-foreground/20 h-full min-w-0 gap-3 transition-colors'>
+    <Card className='hover:ring-primary/40 focus-within:ring-primary h-full min-w-0 gap-4 transition-shadow hover:shadow-md'>
       <CardHeader className='flex flex-row items-start gap-3'>
         <div
           aria-hidden
-          className='bg-muted/50 flex size-10 shrink-0 items-center justify-center rounded-lg'
+          className='bg-muted flex size-11 shrink-0 items-center justify-center rounded-xl'
         >
           {modelIcon || (
             <span className='text-muted-foreground text-sm font-bold'>
@@ -402,11 +399,8 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           </dl>
         )}
       </CardContent>
-      <CardFooter className='mt-auto border-0 bg-transparent pt-0'>
-        <ModelPerfBadge
-          perf={props.perf}
-          className='border-border/60 border-t pt-2'
-        >
+      <CardFooter className='bg-muted/40 mt-auto border-0 py-3'>
+        <ModelPerfBadge perf={props.perf} className='min-w-0'>
           <Button
             variant='ghost'
             size='sm'

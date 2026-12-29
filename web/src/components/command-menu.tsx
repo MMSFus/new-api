@@ -35,8 +35,6 @@ import { useSearch } from '@/context/search-provider'
 import { useTheme } from '@/context/theme-provider'
 import { useSidebarView } from '@/hooks/use-sidebar-view'
 
-import { ScrollArea } from './ui/scroll-area'
-
 export function CommandMenu() {
   const { t } = useTranslation()
   const navigate = useNavigate()
@@ -55,66 +53,81 @@ export function CommandMenu() {
   )
 
   return (
-    <CommandDialog modal open={open} onOpenChange={setOpen}>
-      <Command>
+    <CommandDialog
+      title={t('Search')}
+      description={t('Type a command or search...')}
+      modal
+      open={open}
+      onOpenChange={setOpen}
+    >
+      <Command
+        label={t('Search')}
+        onKeyDownCapture={(event) => {
+          if (
+            event.nativeEvent.isComposing ||
+            event.nativeEvent.keyCode === 229
+          ) {
+            event.stopPropagation()
+          }
+        }}
+      >
         <CommandInput placeholder={t('Type a command or search...')} />
-        <CommandList>
-          <ScrollArea className='h-72 pe-1'>
-            <CommandEmpty>{t('No results found.')}</CommandEmpty>
-            {navGroups.map((group) => (
-              <CommandGroup key={group.id || group.title} heading={group.title}>
-                {group.items.map((navItem) => {
-                  if (navItem.url) {
-                    return (
-                      <CommandItem
-                        key={`${navItem.title}-${navItem.url}`}
-                        value={navItem.title}
-                        onSelect={() => {
-                          runCommand(() => navigate({ to: navItem.url }))
-                        }}
-                      >
-                        <div className='flex size-4 items-center justify-center'>
-                          <ArrowRight className='text-muted-foreground/80 size-2' />
-                        </div>
-                        {navItem.title}
-                      </CommandItem>
-                    )
-                  }
-
-                  return navItem.items?.map((subItem) => (
+        <CommandList className='max-h-[min(55dvh,26rem)] min-h-0 overscroll-contain px-1 pb-1'>
+          <CommandEmpty>{t('No results found.')}</CommandEmpty>
+          {navGroups.map((group) => (
+            <CommandGroup key={group.id || group.title} heading={group.title}>
+              {group.items.map((navItem) => {
+                const Icon = navItem.icon ?? ArrowRight
+                if (navItem.url) {
+                  return (
                     <CommandItem
-                      key={`${navItem.title}-${subItem.url}`}
-                      value={`${navItem.title}-${subItem.url}`}
+                      key={`${navItem.title}-${navItem.url}`}
+                      value={navItem.title}
+                      keywords={[navItem.url]}
                       onSelect={() => {
-                        runCommand(() => navigate({ to: subItem.url }))
+                        runCommand(() => navigate({ to: navItem.url }))
                       }}
                     >
-                      <div className='flex size-4 items-center justify-center'>
-                        <ArrowRight className='text-muted-foreground/80 size-2' />
+                      <div className='bg-muted text-muted-foreground flex size-7 shrink-0 items-center justify-center rounded-lg'>
+                        <Icon aria-hidden='true' className='size-4' />
                       </div>
-                      {navItem.title} <ChevronRight /> {subItem.title}
+                      {navItem.title}
                     </CommandItem>
-                  ))
-                })}
-              </CommandGroup>
-            ))}
-            <CommandSeparator />
-            <CommandGroup heading='Theme'>
-              <CommandItem onSelect={() => runCommand(() => setTheme('light'))}>
-                <Sun /> <span>{t('Light')}</span>
-              </CommandItem>
-              <CommandItem onSelect={() => runCommand(() => setTheme('dark'))}>
-                <Moon className='scale-90' />
-                <span>{t('Dark')}</span>
-              </CommandItem>
-              <CommandItem
-                onSelect={() => runCommand(() => setTheme('system'))}
-              >
-                <Laptop />
-                <span>{t('System')}</span>
-              </CommandItem>
+                  )
+                }
+
+                return navItem.items?.map((subItem) => (
+                  <CommandItem
+                    key={`${navItem.title}-${subItem.url}`}
+                    value={`${navItem.title}-${subItem.url}`}
+                    keywords={[subItem.title]}
+                    onSelect={() => {
+                      runCommand(() => navigate({ to: subItem.url }))
+                    }}
+                  >
+                    <div className='bg-muted text-muted-foreground flex size-7 shrink-0 items-center justify-center rounded-lg'>
+                      <Icon aria-hidden='true' className='size-4' />
+                    </div>
+                    {navItem.title} <ChevronRight /> {subItem.title}
+                  </CommandItem>
+                ))
+              })}
             </CommandGroup>
-          </ScrollArea>
+          ))}
+          <CommandSeparator />
+          <CommandGroup heading={t('Theme')}>
+            <CommandItem onSelect={() => runCommand(() => setTheme('light'))}>
+              <Sun /> <span>{t('Light')}</span>
+            </CommandItem>
+            <CommandItem onSelect={() => runCommand(() => setTheme('dark'))}>
+              <Moon className='scale-90' />
+              <span>{t('Dark')}</span>
+            </CommandItem>
+            <CommandItem onSelect={() => runCommand(() => setTheme('system'))}>
+              <Laptop />
+              <span>{t('System')}</span>
+            </CommandItem>
+          </CommandGroup>
         </CommandList>
       </Command>
     </CommandDialog>

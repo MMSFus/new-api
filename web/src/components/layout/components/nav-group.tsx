@@ -37,7 +37,6 @@ import {
 } from '@/components/ui/dropdown-menu'
 import {
   SidebarGroup,
-  SidebarGroupLabel,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
@@ -64,49 +63,64 @@ export function NavGroup({ title, items }: NavGroupProps) {
   const { state, isMobile } = useSidebar()
   const href = useLocation({ select: (location) => location.href })
 
+  const [expanded, setExpanded] = useState(true)
+  // In icon mode there is no label to reopen the group. Keep every link reachable.
+  const iconOnly = state === 'collapsed' && !isMobile
   return (
-    <SidebarGroup className='px-2 py-1'>
-      <SidebarGroupLabel className='text-muted-foreground/70 px-2 text-[11px] font-medium tracking-wider uppercase'>
-        {title}
-      </SidebarGroupLabel>
-      <SidebarMenu>
-        {items.map((item) => {
-          const key = `${item.title}-${item.url || item.type}`
+    <Collapsible
+      open={iconOnly || !title || expanded}
+      onOpenChange={setExpanded}
+      render={<SidebarGroup className='px-2.5 py-1.5' />}
+    >
+      {!iconOnly && title && (
+        <CollapsibleTrigger className='group/nav-heading text-muted-foreground hover:bg-muted flex min-h-9 w-full items-center justify-between gap-2 rounded-lg px-2.5 text-start text-[11px] font-semibold tracking-[0.09em] uppercase focus-visible:ring-2'>
+          <span className='truncate'>{title}</span>
+          <ChevronRight
+            className='size-3.5 shrink-0 transition-transform group-data-[panel-open]/nav-heading:rotate-90 motion-reduce:transition-none'
+            aria-hidden='true'
+          />
+        </CollapsibleTrigger>
+      )}
+      <CollapsibleContent keepMounted>
+        <SidebarMenu>
+          {items.map((item) => {
+            const key = `${item.title}-${item.url || item.type}`
 
-          // Special handling: dynamic chat presets list
-          if (item.type === 'chat-presets') {
-            return <ChatPresetsItem key={key} item={item as NavChatPresets} />
-          }
+            // Special handling: dynamic chat presets list
+            if (item.type === 'chat-presets') {
+              return <ChatPresetsItem key={key} item={item as NavChatPresets} />
+            }
 
-          // If no sub-items, render regular link
-          if (!item.items) {
+            // If no sub-items, render regular link
+            if (!item.items) {
+              return (
+                <SidebarMenuLink key={key} item={item as NavLink} href={href} />
+              )
+            }
+
+            // In collapsed state on non-mobile, render dropdown menu
+            if (iconOnly) {
+              return (
+                <SidebarMenuCollapsedDropdown
+                  key={key}
+                  item={item as NavCollapsible}
+                  href={href}
+                />
+              )
+            }
+
+            // Render collapsible menu
             return (
-              <SidebarMenuLink key={key} item={item as NavLink} href={href} />
-            )
-          }
-
-          // In collapsed state on non-mobile, render dropdown menu
-          if (state === 'collapsed' && !isMobile) {
-            return (
-              <SidebarMenuCollapsedDropdown
+              <SidebarMenuCollapsible
                 key={key}
                 item={item as NavCollapsible}
                 href={href}
               />
             )
-          }
-
-          // Render collapsible menu
-          return (
-            <SidebarMenuCollapsible
-              key={key}
-              item={item as NavCollapsible}
-              href={href}
-            />
-          )
-        })}
-      </SidebarMenu>
-    </SidebarGroup>
+          })}
+        </SidebarMenu>
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 

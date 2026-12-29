@@ -283,7 +283,7 @@ export function SetupWizard() {
   }
 
   return (
-    <div className='bg-muted/40 relative min-h-svh py-10'>
+    <div className='catalog relative min-h-svh pt-16 pb-10'>
       <div className='absolute top-4 right-4 sm:top-6 sm:right-6'>
         <LanguageSwitcher />
       </div>
@@ -325,24 +325,27 @@ export function SetupWizard() {
           </CardHeader>
 
           <CardContent className='space-y-6'>
-            <ol className='grid gap-3 sm:grid-cols-4'>
+            <ol className='grid grid-cols-2 gap-2 lg:grid-cols-4'>
               {STEPS.map((step, index) => {
                 const isActive = currentStep === index
                 const isCompleted = currentStep > index
                 return (
                   <li
                     key={step.titleKey}
+                    aria-current={isActive ? 'step' : undefined}
                     className={cn('rounded-xl border p-3', {
-                      'border-primary ring-primary/20 ring-2': isActive,
+                      'border-primary bg-accent ring-primary/20 ring-2':
+                        isActive,
                       'border-primary/40 bg-primary/5':
                         !isActive && isCompleted,
-                      'border-muted bg-card': !isActive && !isCompleted,
+                      'border-transparent bg-muted/60':
+                        !isActive && !isCompleted,
                     })}
                   >
-                    <div className='flex items-start gap-3'>
+                    <div className='flex flex-col items-start gap-2 sm:flex-row sm:gap-3'>
                       <span
                         className={cn(
-                          'flex size-6 items-center justify-center rounded-md border text-xs font-semibold',
+                          'flex size-6 shrink-0 items-center justify-center rounded-full border text-xs font-semibold',
                           isActive || isCompleted
                             ? 'border-primary bg-primary text-primary-foreground'
                             : 'border-muted-foreground/40 text-muted-foreground'

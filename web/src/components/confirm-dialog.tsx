@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -48,6 +49,7 @@ type ConfirmDialogProps = {
 
 export function ConfirmDialog(props: ConfirmDialogProps) {
   const { t } = useTranslation()
+  const cancelRef = useRef<HTMLButtonElement>(null)
   const {
     title,
     desc,
@@ -64,7 +66,11 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
   } = props
   return (
     <AlertDialog {...actions}>
-      <AlertDialogContent className={cn(className)} finalFocus={finalFocus}>
+      <AlertDialogContent
+        initialFocus={destructive ? cancelRef : undefined}
+        className={cn(className)}
+        finalFocus={finalFocus}
+      >
         <AlertDialogHeader className='text-start'>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription render={<div />}>
@@ -73,11 +79,12 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
         </AlertDialogHeader>
         {children}
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={isLoading}>
+          <AlertDialogCancel ref={cancelRef} disabled={isLoading}>
             {cancelBtnText ?? t('Cancel')}
           </AlertDialogCancel>
           <Button
             variant={destructive ? 'destructive' : 'default'}
+            aria-busy={isLoading}
             onClick={handleConfirm}
             disabled={disabled || isLoading}
           >

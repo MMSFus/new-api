@@ -48,16 +48,16 @@ export function QuickStart() {
   ]
 
   return (
-    <section className='px-4 py-14 sm:px-6 md:py-20'>
-      <div className='mx-auto max-w-6xl'>
-        <h2 className='text-2xl font-bold tracking-tight text-balance md:text-3xl'>
+    <section className='bg-muted/60 px-5 py-14 sm:px-8 md:py-20'>
+      <div className='mx-auto grid max-w-6xl gap-8 lg:grid-cols-[1fr_1.2fr] lg:gap-x-20'>
+        <h2 className='self-end text-3xl font-semibold tracking-tight text-balance md:text-4xl'>
           {t('Get started in three steps')}
         </h2>
-        <ol className='mt-8 grid grid-cols-1 gap-6 md:grid-cols-3'>
+        <ol className='grid grid-cols-1 gap-6 lg:col-start-2 lg:row-span-2'>
           {steps.map((step, index) => (
             <li key={step.title} className='flex gap-4'>
               <span
-                className='border-border text-muted-foreground flex size-8 shrink-0 items-center justify-center rounded-full border text-sm font-semibold tabular-nums'
+                className='bg-primary text-primary-foreground flex size-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold tabular-nums'
                 aria-hidden='true'
               >
                 {index + 1}
@@ -72,7 +72,7 @@ export function QuickStart() {
           ))}
         </ol>
 
-        <div className='bg-muted/40 border-border/60 mt-8 flex items-center gap-2 rounded-lg border py-2 ps-4 pe-2'>
+        <div className='bg-card flex min-w-0 items-center gap-3 self-start rounded-xl py-3 ps-4 pe-3 shadow-sm lg:col-start-1 lg:row-start-2'>
           <span className='text-muted-foreground shrink-0 text-xs'>
             {t('Base URL')}
           </span>

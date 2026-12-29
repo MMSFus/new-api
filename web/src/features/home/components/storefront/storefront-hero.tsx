@@ -37,13 +37,20 @@ export function StorefrontHero(props: StorefrontHeroProps) {
   const { t } = useTranslation()
 
   return (
-    <section className='px-4 pt-24 pb-12 sm:px-6 md:pt-32 md:pb-16'>
-      <div className='mx-auto grid max-w-6xl grid-cols-1 items-center gap-10 lg:grid-cols-2 lg:gap-12'>
+    <section className='gateway-hero relative isolate overflow-hidden px-5 pt-28 pb-14 sm:px-8 lg:pt-36 lg:pb-24'>
+      <div className='mx-auto grid max-w-6xl grid-cols-1 items-center gap-12 lg:grid-cols-[1fr_1.04fr] lg:gap-16'>
         <div className='flex min-w-0 flex-col items-start'>
-          <h1 className='text-[clamp(2rem,5vw,3.25rem)] leading-tight font-bold tracking-tight text-balance'>
+          <div
+            aria-hidden='true'
+            className='text-primary mb-6 flex items-center gap-3 font-mono text-xs font-semibold tracking-wider'
+          >
+            <span className='bg-primary h-px w-9' />
+            POST /v1/chat/completions
+          </div>
+          <h1 className='text-[clamp(2.5rem,5.3vw,4.75rem)] leading-[1.08] font-semibold tracking-[-0.045em] text-balance'>
             {t('Low-cost, unified AI API')}
           </h1>
-          <p className='text-muted-foreground mt-5 max-w-xl text-base leading-relaxed'>
+          <p className='text-muted-foreground mt-6 max-w-lg text-base leading-relaxed text-pretty md:text-lg'>
             {t(
               'One API key for OpenAI, Claude, Gemini and more. Works with the OpenAI format, and you only pay for what you use.'
             )}
@@ -53,7 +60,7 @@ export function StorefrontHero(props: StorefrontHeroProps) {
             {props.isAuthenticated ? (
               <>
                 <Button
-                  className='group h-11 px-5'
+                  className='group h-12 rounded-full px-6'
                   render={<Link to='/dashboard' />}
                 >
                   {t('Go to Dashboard')}
@@ -64,7 +71,7 @@ export function StorefrontHero(props: StorefrontHeroProps) {
                 </Button>
                 <Button
                   variant='outline'
-                  className='h-11 px-5'
+                  className='h-12 rounded-full px-6'
                   render={<Link to='/pricing' />}
                 >
                   {t('Model Square')}
@@ -73,7 +80,7 @@ export function StorefrontHero(props: StorefrontHeroProps) {
             ) : (
               <>
                 <Button
-                  className='group h-11 px-5'
+                  className='group h-12 rounded-full px-6'
                   render={<Link to='/sign-up' />}
                 >
                   {t('Get Started')}
@@ -84,7 +91,7 @@ export function StorefrontHero(props: StorefrontHeroProps) {
                 </Button>
                 <Button
                   variant='outline'
-                  className='h-11 px-5'
+                  className='h-12 rounded-full px-6'
                   render={<Link to='/sign-in' />}
                 >
                   {t('Sign in')}
@@ -94,7 +101,7 @@ export function StorefrontHero(props: StorefrontHeroProps) {
           </div>
         </div>
 
-        <div className='flex min-w-0 justify-center'>
+        <div className='terminal-stage relative min-w-0'>
           <HeroTerminalDemo />
         </div>
       </div>

@@ -23,7 +23,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterAll, afterEach, beforeAll, expect, test } from 'vitest'
 
@@ -146,4 +146,24 @@ test('pages hidden in the sidebar settings stay out of search', async () => {
 
   expect(entries).not.toContain('Wallet')
   expect(entries).toContain('Personal Settings')
+})
+
+test('search ignores composition shortcuts, then accepts a fresh shortcut and filters by path', async () => {
+  await searchEntriesFor(ROLE.USER)
+  expect(screen.getByRole('dialog', { name: 'Search' })).toBeVisible()
+  const input = screen.getByRole('combobox')
+  fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+  expect(screen.getByRole('dialog')).toBeVisible()
+  const user = userEvent.setup()
+  await user.keyboard('{Escape}')
+  const launcher = await screen.findByRole('button', { name: 'Search' })
+  fireEvent.keyDown(document, { ctrlKey: true, key: 'k', isComposing: true })
+  expect(launcher).toHaveAttribute('aria-expanded', 'false')
+  fireEvent.keyDown(document, { ctrlKey: true, key: 'k' })
+  expect(launcher).toHaveAttribute('aria-expanded', 'true')
+  await user.type(await screen.findByRole('combobox'), '/wallet')
+  expect(await screen.findByRole('option', { name: 'Wallet' })).toBeVisible()
+  expect(
+    screen.queryByRole('option', { name: 'API Keys' })
+  ).not.toBeInTheDocument()
 })

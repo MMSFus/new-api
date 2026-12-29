@@ -155,6 +155,14 @@
 - 以 Tailwind 工具类为主，动态类名用 `cn()` 合并；非动态场景避免内联样式。
 - 响应式采用移动优先与 Tailwind 断点（`sm:`、`md:`、`lg:` 等）；主题与暗色用 CSS 变量与 `dark:`，自定义样式集中在 `src/styles/`，组件内尽量少写自定义 CSS。
 
+#### 页面和交互约定
+
+- 控制台页面继续用 `SectionPageLayout` 的标题、操作、面包屑和内容插槽。固定高度列表由内层滚动，分页通过 `PageFooterPortal` 保留在滚动区域外。窄屏下多操作页面可设置 `stackActionsOnMobile`。
+- 主题基础色在 `src/styles/theme.css` 维护。工作区底色、表面层次、键盘焦点、弹层、移动热区和减弱动态效果集中在 `src/styles/workspace.css`。派生色在应用主题预设的 body 上计算。首页与登录页共用矢量图形，不依赖外部资源。
+- 侧栏分组初始展开，图标模式始终展示所有可用入口。命令菜单沿用侧栏权限与可见性配置，支持按标题、子页面名称或路径搜索。组合输入期间暂停全局快捷键。
+- 标准列表由 `DataTablePage` 提供工具区，扩展筛选单独成行。二级条件按字段统计，折叠保留值。手机端可启用 `collapsibleOnMobile`，收起后保留重置与视图操作。异步刷新保留旧结果并在列表上标记忙碌状态。
+- 危险操作使用 `ConfirmDialog` 的 `destructive` 模式，初始焦点位于取消。遮罩点击只提示用户响应，不触发操作。验证键盘顺序、输入法组合、明暗主题和窄屏下的操作可达性。
+
 ### 3.11 文件组织
 
 - **功能模块**：置于 `src/features/<feature>/`，内含 `components/`、`lib/`、`hooks/`，以及按需的 `api.ts`、`types.ts`、`constants.ts`、入口组件等。

@@ -251,7 +251,10 @@ export function ApiKeysTable() {
   const {
     value: tokenFilter,
     inputValue: tokenFilterInput,
-    setInputValue: setTokenFilterInput,
+    onChange: onTokenChange,
+    onCompositionStart: startTokenComposition,
+    onCompositionEnd: endTokenComposition,
+    resetInput: resetToken,
   } = useDebouncedColumnFilter({
     columnFilters,
     columnId: '_tokenSearch',
@@ -351,6 +354,8 @@ export function ApiKeysTable() {
       skeletonKeyPrefix='api-keys-skeleton'
       applyHeaderSize
       toolbarProps={{
+        collapsibleOnMobile: true,
+        onReset: resetToken,
         searchPlaceholder: t('Filter by name...'),
         searchDebounceMs: 500,
         additionalSearch: (
@@ -358,7 +363,9 @@ export function ApiKeysTable() {
             placeholder={t('Filter by API key...')}
             aria-label={t('Filter by API key...')}
             value={tokenFilterInput}
-            onChange={(e) => setTokenFilterInput(e.target.value)}
+            onChange={onTokenChange}
+            onCompositionStart={startTokenComposition}
+            onCompositionEnd={endTokenComposition}
             className='w-full sm:w-50 lg:w-60'
           />
         ),
