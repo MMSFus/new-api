@@ -48,6 +48,7 @@ import { isValidTaskPublicAddress } from './task-public-address'
 
 const _systemInfoSchema = z.object({
   SystemName: z.string().min(1),
+  SupportEmail: z.string().optional(),
   ServerAddress: z.string().optional(),
   TaskPublicAddress: z.string().refine(isValidTaskPublicAddress),
   Logo: z.string().url().optional().or(z.literal('')),
@@ -80,6 +81,7 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
 
   const normalizedDefaults: SystemInfoFormValues = {
     SystemName: normalizeValue(defaultValues.SystemName),
+    SupportEmail: normalizeValue(defaultValues.SupportEmail),
     ServerAddress: normalizeValue(defaultValues.ServerAddress),
     TaskPublicAddress: normalizeValue(defaultValues.TaskPublicAddress),
     Logo: normalizeValue(defaultValues.Logo),
@@ -96,6 +98,17 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
   }
 
   const systemInfoSchemaWithI18n = z.object({
+    SupportEmail: z
+      .string()
+      .trim()
+      .refine(
+        (v) =>
+          !v ||
+          (v.length <= 254 &&
+            !/[?#%&]/.test(v) &&
+            z.email().safeParse(v).success),
+        { error: () => t('Enter a valid email or leave blank') }
+      ),
     SystemName: z.string().min(1, {
       error: () => t('System name is required'),
     }),
@@ -192,6 +205,24 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
                 )}
               />
 
+              <FormField
+                control={form.control}
+                name='SupportEmail'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Support email')}</FormLabel>
+                    <FormControl>
+                      <Input type='email' autoComplete='off' {...field} />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Shown in billing history for refunds that need support. Leave blank to hide the address.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
               <FormField
                 control={form.control}
                 name='TaskPublicAddress'

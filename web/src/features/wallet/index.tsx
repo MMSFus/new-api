@@ -23,6 +23,7 @@ import { SectionPageLayout } from '@/components/layout'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { getSelf } from '@/lib/api'
+import { handleServerError } from '@/lib/handle-server-error'
 
 import { AffiliateRewardsCard } from './components/affiliate-rewards-card'
 import { BalanceBucketsCard } from './components/balance-buckets-card'
@@ -128,14 +129,15 @@ export function Wallet(props: WalletProps) {
         .then((response) => {
           if (response.success && response.data) {
             setUser(response.data as UserWalletData)
+          } else {
+            handleServerError(response, t('Failed to load profile'))
           }
         })
         .catch((error) => {
-          // eslint-disable-next-line no-console
-          console.error('Failed to fetch user data:', error)
+          handleServerError(error, t('Failed to load profile'))
         })
         .finally(() => setUserLoading(false)),
-    []
+    [t]
   )
 
   useEffect(() => {
@@ -409,6 +411,9 @@ export function Wallet(props: WalletProps) {
 
       <BillingHistoryDialog
         open={billingDialogOpen}
+        userId={user?.id}
+        supportEmail={topupInfo?.support_email}
+        onWalletChange={fetchUser}
         onOpenChange={setBillingDialogOpen}
       />
 

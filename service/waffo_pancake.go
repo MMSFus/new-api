@@ -56,7 +56,8 @@ type WaffoPancakeWebhookEvent struct {
 }
 
 type WaffoPancakeWebhookData struct {
-	PaymentID string
+	PaymentID                                    string
+	Mode, StoreID, RefundReference, RefundStatus string
 	// OrderID = Pancake ORD_* (logs); OrderMerchantExternalID = our trade_no (lookup).
 	OrderID                       string
 	OrderMerchantExternalID       string
@@ -178,7 +179,11 @@ func WaffoPancakeBuyerIdentityFromUserID(userID int) string {
 // VerifyConfiguredWaffoPancakeWebhook verifies the signature header. The SDK
 // picks the matching test / prod public key from the payload's `mode` field.
 func VerifyConfiguredWaffoPancakeWebhook(payload string, signatureHeader string) (*WaffoPancakeWebhookEvent, error) {
-	evt, err := pancake.VerifyWebhookTyped[pancake.WebhookEventData](payload, signatureHeader, nil)
+	evt, err := pancake.VerifyWebhookTyped[struct {
+		pancake.WebhookEventData
+		ChargedAmount  *string `json:"chargedAmount"`
+		RefundedAmount *string `json:"refundedAmount"`
+	}](payload, signatureHeader, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -197,6 +202,19 @@ func VerifyConfiguredWaffoPancakeWebhook(payload string, signatureHeader string)
 	if evt.Data.OrderMerchantExternalID != nil {
 		externalID = *evt.Data.OrderMerchantExternalID
 	}
+	var refundReference, refundStatus string
+	if evt.Data.RefundTicketMerchantExternalID != nil {
+		refundReference = *evt.Data.RefundTicketMerchantExternalID
+	}
+	if evt.Data.RefundStatus != nil {
+		refundStatus = *evt.Data.RefundStatus
+	}
+	if evt.EventType == "order.completed" && evt.Data.ChargedAmount != nil {
+		evt.Data.Amount = *evt.Data.ChargedAmount
+	}
+	if strings.HasPrefix(evt.EventType, "refund.") && evt.Data.RefundedAmount != nil {
+		evt.Data.Amount = *evt.Data.RefundedAmount
+	}
 	return &WaffoPancakeWebhookEvent{
 		ID:        evt.ID,
 		Timestamp: evt.Timestamp,
@@ -206,6 +224,10 @@ func VerifyConfiguredWaffoPancakeWebhook(payload string, signatureHeader string)
 		Mode:      string(evt.Mode),
 		Data: WaffoPancakeWebhookData{
 			PaymentID:                     paymentID,
+			Mode:                          string(evt.Mode),
+			StoreID:                       evt.StoreID,
+			RefundReference:               refundReference,
+			RefundStatus:                  refundStatus,
 			OrderID:                       evt.Data.OrderID,
 			OrderMerchantExternalID:       externalID,
 			BuyerEmail:                    evt.Data.BuyerEmail,

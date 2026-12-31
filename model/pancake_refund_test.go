@@ -1,0 +1,256 @@
+package model
+
+import (
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/setting"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestPancakeRefundEligibility(t *testing.T) {
+	store := setting.WaffoPancakeStoreID
+	setting.WaffoPancakeStoreID = "store"
+	t.Cleanup(func() { setting.WaffoPancakeStoreID = store })
+	o := TopUp{Id: 1, Status: common.TopUpStatusSuccess, PaymentProvider: PaymentProviderWaffoPancake, Amount: 5, CreditQuota: 300, Currency: "USD", PaidAmount: "10.00", PancakeMode: "prod", PancakeStore: "store", ProviderOrderID: "ord", ProviderPaymentID: "pay", CompleteTime: 1000}
+	b := BalanceBuckets{Topup: 101, Gift: 3000, funds: &topupFunds{Lots: []topupLot{{OrderID: 1, Left: 101}}}}
+	for _, tc := range []struct {
+		seconds int64
+		mode    string
+	}{{0, "self"}, {72 * 3600, "self"}, {72*3600 + 1, "review"}, {14 * 86400, "review"}, {14*86400 + 1, "expired"}, {-1, "support"}} {
+		offer := o.refundOffer(o.CompleteTime+tc.seconds, b)
+		require.NotNil(t, offer)
+		assert.Equal(t, tc.mode, offer.Mode)
+	}
+	assert.Equal(t, &RefundOffer{Mode: "self", Quota: 101, Amount: "3.36"}, o.refundOffer(1001, b))
+	o.Currency = "JPY"
+	assert.Equal(t, &RefundOffer{Mode: "self", Quota: 90, Amount: "3"}, o.refundOffer(1001, b))
+	b.funds.Lots[0].Left = 1
+	assert.Equal(t, "small", o.refundOffer(1001, b).Mode)
+	b.funds.Lots[0].Left = 0
+	assert.Equal(t, "empty", o.refundOffer(1001, b).Mode)
+	b.funds = nil
+	assert.Equal(t, "support", o.refundOffer(1001, b).Mode)
+	o.PaymentProvider = PaymentProviderWaffo
+	assert.Nil(t, o.refundOffer(1001, b))
+	o.PaymentProvider = PaymentProviderWaffoPancake
+	o.Amount = 0
+	assert.Nil(t, o.refundOffer(1001, b))
+	o.Amount = 5
+	o.Status = common.TopUpStatusPending
+	assert.Nil(t, o.refundOffer(1001, b))
+	assert.NoError(t, validateOptionValue("SupportEmail", ""))
+	assert.NoError(t, validateOptionValue("SupportEmail", "help@example.org"))
+	assert.Error(t, validateOptionValue("SupportEmail", "help@example.org?bcc=other@example.org"))
+}
+
+// Settle a regular (non-MC) order through the same path as its verified webhook.
+func paidPancakeOrder(t *testing.T, user int, trade string) *TopUp {
+	t.Helper()
+	o := &TopUp{UserId: user, TradeNo: trade, Amount: 1, Money: 10, Currency: "USD", PaymentProvider: PaymentProviderWaffoPancake, PaymentMethod: PaymentMethodWaffoPancake, Status: common.TopUpStatusPending, CreateTime: common.GetTimestamp()}
+	require.NoError(t, o.Insert())
+	payment := &VerifiedPancakePayment{Mode: "test", Store: setting.WaffoPancakeStoreID, ID: "pay_" + trade, OrderID: "ord_" + trade, Currency: "USD", PaidAmount: "10.00"}
+	require.NoError(t, CompletePancakePayment(trade, payment))
+	o = GetTopUpByTradeNo(trade)
+	require.NotNil(t, o)
+	require.Equal(t, 100, o.CreditQuota)
+	return o
+}
+
+func TestPancakeRefundWalletMatrix(t *testing.T) {
+	oldUnit, oldStore := common.QuotaPerUnit, setting.WaffoPancakeStoreID
+	common.QuotaPerUnit = 100
+	setting.WaffoPancakeStoreID = "store"
+	t.Cleanup(func() { common.QuotaPerUnit, setting.WaffoPancakeStoreID = oldUnit, oldStore })
+	useGroupBalanceBuckets(t, `{"cash":["topup"]}`)
+	for _, dialect := range []string{"sqlite", "mysql", "postgres"} {
+		t.Run(dialect, func(t *testing.T) {
+			db := setupChannelCostDialect(t, dialect)
+			if dialect == "sqlite" {
+				sqlDB, err := db.DB()
+				require.NoError(t, err)
+				sqlDB.SetMaxOpenConns(1)
+			}
+			require.NoError(t, db.AutoMigrate(&User{}))
+			t.Cleanup(func() { require.NoError(t, db.Migrator().DropTable(&User{})) })
+			u := createBalanceTestUser(t, "cash", BalanceBuckets{Gift: 200, Debt: -10})
+			a := paidPancakeOrder(t, u.Id, "first")
+			require.NoError(t, CreditUserBalance(u.Id, common.BalanceBucketTopup, 20))
+			b := paidPancakeOrder(t, u.Id, "second")
+			require.NoError(t, AttachRefundOffers(u.Id, []*TopUp{a, b}))
+			assert.Equal(t, &RefundOffer{Mode: "self", Amount: "9.00", Quota: 90}, a.RefundOffer)
+			before := *b.RefundOffer
+			ledger, err := ReserveUserBalance(u.Id, "cash", 150)
+			require.NoError(t, err)
+			var combined common.BalanceLedger
+			combined.Append(ledger)
+			require.NoError(t, RefundUserBalanceWithLedger(u.Id, "cash", &combined, 10))
+			require.NoError(t, AttachRefundOffers(u.Id, []*TopUp{a, b}))
+			assert.Equal(t, "empty", a.RefundOffer.Mode)
+			require.Equal(t, &RefundOffer{Mode: "self", Amount: "7.00", Quota: 70}, b.RefundOffer)
+			_, err = RequestPancakeRefund(u.Id, b.TradeNo, "", before)
+			require.ErrorIs(t, err, ErrRefundChanged)
+			_, err = RequestPancakeRefund(u.Id+1, b.TradeNo, "", *b.RefundOffer)
+			require.ErrorIs(t, err, ErrRefundChanged)
+			held, err := RequestPancakeRefund(u.Id, b.TradeNo, "", *b.RefundOffer)
+			require.NoError(t, err)
+			require.Equal(t, RefundProcessing, held.Refund.State)
+			require.Equal(t, BalanceBuckets{Gift: 200}, loadBalance(t, u.Id))
+			_, err = RequestPancakeRefund(u.Id, b.TradeNo, "", *b.RefundOffer)
+			require.ErrorIs(t, err, ErrRefundChanged)
+			_, err = ReserveUserBalance(u.Id, "cash", 1)
+			assert.ErrorIs(t, err, ErrInsufficientGroupBalance)
+			assert.ErrorIs(t, CreditUserBalance(u.Id, common.BalanceBucketGift, common.MaxWalletQuota-200), ErrWalletQuotaLimitExceeded)
+			assert.ErrorIs(t, ValidateTopUpQuotaCapacity(u.Id, common.MaxWalletQuota-200), ErrTopUpQuotaLimitExceeded)
+			require.NoError(t, ValidateTopUpQuotaCapacity(u.Id, common.MaxWalletQuota-270))
+			for range 2 {
+				_, err = RecordPancakeRefundResult(held, "ticket", RefundSucceeded)
+				require.NoError(t, err)
+			}
+			_, err = RecordPancakeRefundResult(held, "ticket", RefundFailed)
+			require.NoError(t, err)
+			require.NoError(t, RechargeWaffoPancake(b.TradeNo))
+			assert.Equal(t, RefundSucceeded, GetTopUpByTradeNo(b.TradeNo).Refund.State)
+			assert.Equal(t, BalanceBuckets{Gift: 200}, loadBalance(t, u.Id))
+
+			c := paidPancakeOrder(t, u.Id, "review")
+			require.NoError(t, db.Model(c).Update("complete_time", common.GetTimestamp()-4*86400).Error)
+			require.NoError(t, AttachRefundOffers(u.Id, []*TopUp{c}))
+			require.Equal(t, RefundReview, c.RefundOffer.Mode)
+			for _, reason := range []string{" ", strings.Repeat("a", 501)} {
+				_, err = RequestPancakeRefund(u.Id, c.TradeNo, reason, *c.RefundOffer)
+				require.Error(t, err)
+			}
+			pending, err := RequestPancakeRefund(u.Id, c.TradeNo, "  用户原因  ", *c.RefundOffer)
+			require.NoError(t, err)
+			stored := GetTopUpByTradeNo(c.TradeNo)
+			require.Equal(t, RefundReview, stored.Refund.State)
+			assert.Equal(t, "用户原因", stored.Refund.Reason)
+			_, err = ReviewPancakeRefund(u.Id, pending, pending.Refund.Reference, "approve", "")
+			require.Error(t, err)
+			_, err = ReviewPancakeRefund(u.Id+1, pending, pending.Refund.Reference, "reject", " ")
+			require.Error(t, err)
+			rejected, err := ReviewPancakeRefund(u.Id+1, pending, pending.Refund.Reference, "reject", "已核查")
+			require.NoError(t, err)
+			assert.Equal(t, RefundRejected, rejected.Refund.State)
+			assert.Equal(t, "已核查", GetTopUpByTradeNo(c.TradeNo).Refund.Rejection)
+			_, err = ReviewPancakeRefund(u.Id+1, pending, pending.Refund.Reference, "approve", "")
+			require.Error(t, err)
+			assert.Equal(t, BalanceBuckets{Gift: 200, Topup: 100}, loadBalance(t, u.Id))
+
+			d := paidPancakeOrder(t, u.Id, "approve")
+			require.NoError(t, db.Model(d).Update("complete_time", common.GetTimestamp()-5*86400).Error)
+			require.NoError(t, AttachRefundOffers(u.Id, []*TopUp{d}))
+			pending, err = RequestPancakeRefund(u.Id, d.TradeNo, "原因", *d.RefundOffer)
+			require.NoError(t, err)
+			approved, err := ReviewPancakeRefund(u.Id+1, pending, pending.Refund.Reference, "approve", "")
+			require.NoError(t, err)
+			require.Equal(t, RefundProcessing, approved.Refund.State)
+			for range 2 {
+				_, err = RecordPancakeRefundResult(approved, "ticket2", RefundFailed)
+				require.NoError(t, err)
+			}
+			assert.Equal(t, BalanceBuckets{Gift: 200, Topup: 200}, loadBalance(t, u.Id))
+
+			t.Run("the server rechecks the time window after preview", func(t *testing.T) {
+				wallet := createBalanceTestUser(t, "cash", BalanceBuckets{})
+				o := paidPancakeOrder(t, wallet.Id, "late")
+				require.NoError(t, AttachRefundOffers(wallet.Id, []*TopUp{o}))
+				self := *o.RefundOffer
+				require.NoError(t, db.Model(o).Update("complete_time", common.GetTimestamp()-4*86400).Error)
+				_, err := RequestPancakeRefund(wallet.Id, o.TradeNo, "", self)
+				require.ErrorIs(t, err, ErrRefundChanged)
+				require.NoError(t, AttachRefundOffers(wallet.Id, []*TopUp{o}))
+				require.Equal(t, RefundReview, o.RefundOffer.Mode)
+				require.NoError(t, db.Model(o).Update("complete_time", common.GetTimestamp()-15*86400).Error)
+				_, err = RequestPancakeRefund(wallet.Id, o.TradeNo, "reason", *o.RefundOffer)
+				require.ErrorIs(t, err, ErrRefundChanged)
+				require.NoError(t, AttachRefundOffers(wallet.Id, []*TopUp{o}))
+				assert.Equal(t, "expired", o.RefundOffer.Mode)
+				assert.Equal(t, 100, loadBalance(t, wallet.Id).Topup)
+			})
+			t.Run("only one administrator can decide a pending refund", func(t *testing.T) {
+				wallet := createBalanceTestUser(t, "cash", BalanceBuckets{})
+				o := paidPancakeOrder(t, wallet.Id, "concurrent-review")
+				require.NoError(t, db.Model(o).Update("complete_time", common.GetTimestamp()-4*86400).Error)
+				require.NoError(t, AttachRefundOffers(wallet.Id, []*TopUp{o}))
+				request, err := RequestPancakeRefund(wallet.Id, o.TradeNo, "no longer required", *o.RefundOffer)
+				require.NoError(t, err)
+				start := make(chan struct{})
+				var wg sync.WaitGroup
+				var approvedErr, rejectedErr error
+				wg.Go(func() {
+					<-start
+					_, approvedErr = ReviewPancakeRefund(wallet.Id+1, request, request.Refund.Reference, "approve", "")
+				})
+				wg.Go(func() {
+					<-start
+					_, rejectedErr = ReviewPancakeRefund(wallet.Id+2, request, request.Refund.Reference, "reject", "checked")
+				})
+				close(start)
+				wg.Wait()
+				result := GetTopUpByTradeNo(o.TradeNo).Refund
+				if approvedErr == nil {
+					assert.ErrorIs(t, rejectedErr, ErrRefundChanged)
+					assert.Equal(t, RefundProcessing, result.State)
+					assert.Equal(t, wallet.Id+1, result.Reviewer)
+					assert.Zero(t, loadBalance(t, wallet.Id).Topup)
+				} else {
+					assert.ErrorIs(t, approvedErr, ErrRefundChanged)
+					require.NoError(t, rejectedErr)
+					assert.Equal(t, RefundRejected, result.State)
+					assert.Equal(t, wallet.Id+2, result.Reviewer)
+					assert.Equal(t, 100, loadBalance(t, wallet.Id).Topup)
+				}
+			})
+			t.Run("reversed reservation preserves FIFO gaps", func(t *testing.T) {
+				wallet := createBalanceTestUser(t, "cash", BalanceBuckets{Topup: 50})
+				first := paidPancakeOrder(t, wallet.Id, "gap-one")
+				require.NoError(t, CreditUserBalance(wallet.Id, common.BalanceBucketTopup, 25))
+				second := paidPancakeOrder(t, wallet.Id, "gap-two")
+				debit, err := ReserveUserBalance(wallet.Id, "cash", 180)
+				require.NoError(t, err)
+				require.NoError(t, RefundUserBalance(wallet.Id, debit))
+				_, err = ReserveUserBalance(wallet.Id, "cash", 170)
+				require.NoError(t, err)
+				require.NoError(t, AttachRefundOffers(wallet.Id, []*TopUp{first, second}))
+				assert.Equal(t, "empty", first.RefundOffer.Mode)
+				assert.Equal(t, 100, second.RefundOffer.Quota)
+			})
+			t.Run("spending and refund cannot reserve the same credit", func(t *testing.T) {
+				wallet := createBalanceTestUser(t, "cash", BalanceBuckets{})
+				order := paidPancakeOrder(t, wallet.Id, "reserve")
+				require.NoError(t, AttachRefundOffers(wallet.Id, []*TopUp{order}))
+				start := make(chan struct{})
+				var wg sync.WaitGroup
+				var refundErr, spendErr, duplicateErr error
+				wg.Go(func() { <-start; _, refundErr = RequestPancakeRefund(wallet.Id, order.TradeNo, "", *order.RefundOffer) })
+				wg.Go(func() {
+					<-start
+					_, duplicateErr = RequestPancakeRefund(wallet.Id, order.TradeNo, "", *order.RefundOffer)
+				})
+				wg.Go(func() { <-start; _, spendErr = ReserveUserBalance(wallet.Id, "cash", 100) })
+				close(start)
+				wg.Wait()
+				if spendErr == nil {
+					assert.ErrorIs(t, refundErr, ErrRefundChanged)
+					assert.ErrorIs(t, duplicateErr, ErrRefundChanged)
+					assert.Empty(t, GetTopUpByTradeNo(order.TradeNo).Refund.State)
+				} else {
+					require.ErrorIs(t, spendErr, ErrInsufficientGroupBalance)
+					if refundErr == nil {
+						assert.ErrorIs(t, duplicateErr, ErrRefundChanged)
+					} else {
+						assert.ErrorIs(t, refundErr, ErrRefundChanged)
+						assert.NoError(t, duplicateErr)
+					}
+					assert.Equal(t, RefundProcessing, GetTopUpByTradeNo(order.TradeNo).Refund.State)
+				}
+				assert.Zero(t, loadBalance(t, wallet.Id).Total())
+			})
+		})
+	}
+}

@@ -113,6 +113,17 @@ func verifyPancakePayment(q PancakeQuote, trade, orderID, paymentID string, rows
 	return &model.VerifiedPancakePayment{ID: paid.ID, OrderID: paid.OrderID, Currency: q.Currency, Amount: q.Price, PaidAmount: paid.Amount, SettlementCurrency: d.SettlementCurrency, SettlementAmount: d.SettlementAmount}, nil
 }
 
+// Query before both settlement and refund so the two paths use the same merchant data.
+func queryPancakePayments(ctx context.Context, client *pancake.Client, trade string) ([]pancakePayment, error) {
+	result, err := pancake.GraphQLQuery[struct {
+		Payments []pancakePayment `json:"payments"`
+	}](ctx, client, pancake.GraphQLParams{Query: pancakePaymentQuery, Variables: map[string]any{"external": trade}})
+	if err != nil || result == nil || len(result.Errors) > 0 || len(result.Data.Payments) >= 100 {
+		return nil, errors.New("payment reconciliation failed")
+	}
+	return result.Data.Payments, nil
+}
+
 // ReconcilePancakeTopUp is shared by the webhook and manual retry. Network
 // failures leave the order pending. Only fulfillment holds a database lock.
 func ReconcilePancakeTopUp(ctx context.Context, trade string, event *WaffoPancakeWebhookData) error {
@@ -134,21 +145,20 @@ func ReconcilePancakeTopUp(ctx context.Context, trade string, event *WaffoPancak
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	result, err := pancake.GraphQLQuery[struct {
-		Payments []pancakePayment `json:"payments"`
-	}](ctx, client, pancake.GraphQLParams{Query: pancakePaymentQuery, Variables: map[string]any{"external": trade}})
-	if err != nil || result == nil || len(result.Errors) > 0 || len(result.Data.Payments) >= 100 {
+	rows, err := queryPancakePayments(ctx, client, trade)
+	if err != nil {
 		return failed
 	}
 	var orderID, paymentID string
 	if event != nil {
 		orderID, paymentID = event.OrderID, event.PaymentID
 	}
-	verified, err := verifyPancakePayment(q, trade, orderID, paymentID, result.Data.Payments)
+	verified, err := verifyPancakePayment(q, trade, orderID, paymentID, rows)
 	if err != nil {
 		return failed
 	}
 	if event != nil {
+		verified.Mode = event.Mode
 		// order.completed may report the item price or a tax-inclusive total.
 		reported, valid := paymentDecimal(event.Amount, q.Currency)
 		total, _ := paymentDecimal(verified.PaidAmount, q.Currency)
@@ -157,5 +167,41 @@ func ReconcilePancakeTopUp(ctx context.Context, trade string, event *WaffoPancak
 			return failed
 		}
 	}
+	verified.Store = q.Store
 	return model.CompletePancakePayment(trade, verified)
+}
+
+// CompletePancakeWebhookPayment preserves the regular checkout's signed
+// settlement path. A partial payload may be enriched from a single, matching
+// payment. If that lookup fails, keep the credit but do not guess a refund.
+func CompletePancakeWebhookPayment(ctx context.Context, trade string, event *WaffoPancakeWebhookData) error {
+	p := &model.VerifiedPancakePayment{ID: event.PaymentID, OrderID: event.OrderID, Currency: event.Currency,
+		PaidAmount: event.Amount, Mode: event.Mode, Store: event.StoreID}
+	value, valid := paymentDecimal(p.PaidAmount, p.Currency)
+	if p.ID != "" && p.OrderID != "" && valid && value.IsPositive() {
+		return model.CompletePancakePayment(trade, p)
+	}
+	order := model.GetTopUpByTradeNo(trade)
+	if order == nil || order.PaymentProvider != model.PaymentProviderWaffoPancake {
+		return model.ErrTopUpNotFound
+	}
+	if order.Status == common.TopUpStatusSuccess {
+		return nil
+	}
+	client, err := newWaffoPancakeClient()
+	if err == nil {
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		rows, err := queryPancakePayments(ctx, client, trade)
+		if err == nil {
+			q := PancakeQuote{Currency: order.Currency, Price: setting.FormatWaffoPancakeAmount(decimal.NewFromFloat(order.Money), order.Currency)}
+			paid, err := verifyPancakePayment(q, trade, event.OrderID, event.PaymentID, rows)
+			if err == nil && (event.Amount == "" || samePancakeMoney(event.Amount, paid.PaidAmount, order.Currency)) {
+				paid.Mode, paid.Store = event.Mode, event.StoreID
+				return model.CompletePancakePayment(trade, paid)
+			}
+		}
+	}
+	p.PaidAmount = ""
+	return model.CompletePancakePayment(trade, p)
 }

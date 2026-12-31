@@ -2,6 +2,7 @@ package model
 
 import (
 	"maps"
+	"net/mail"
 	"strconv"
 	"strings"
 	"sync"
@@ -89,6 +90,7 @@ func InitOptionMap() {
 	common.OptionMap["SystemName"] = common.SystemName
 	common.OptionMap["Logo"] = common.Logo
 	common.OptionMap["ServerAddress"] = ""
+	common.OptionMap["SupportEmail"] = ""
 	common.OptionMap["TaskPublicAddress"] = system_setting.TaskPublicAddress
 	common.OptionMap["WorkerUrl"] = system_setting.WorkerUrl
 	common.OptionMap["WorkerValidKey"] = system_setting.WorkerValidKey
@@ -254,6 +256,12 @@ func SyncOptions(frequency int) {
 }
 
 func validateOptionValue(key string, value string) error {
+	if key == "SupportEmail" && value != "" {
+		address, err := mail.ParseAddress(value)
+		if err != nil || address.Address != value || len(value) > 254 || strings.ContainsAny(value, "?#%&") {
+			return common.NewMessage("Invalid email address")
+		}
+	}
 	if key == setting.PancakePricingKey {
 		p, err := setting.ParsePancakePricing(value)
 		if err != nil {

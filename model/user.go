@@ -121,6 +121,7 @@ type User struct {
 	SecondaryFailures     int                        `json:"-" gorm:"->:false;<-:false;not null;default:0"`
 	SecondaryLockedUntil  int64                      `json:"-" gorm:"->:false;<-:false;not null;default:0"`
 	AdminPermissions      map[string]map[string]bool `json:"admin_permissions,omitempty" gorm:"-:all"`
+	TopupFunds            string                     `json:"-" gorm:"column:topup_funds"`                                          // Updated with quota_topup under the wallet lock.
 	QuotaTopup            int                        `json:"quota_topup" gorm:"type:bigint;not null;default:0;column:quota_topup"` // 余额分桶，仅由 user_balance.go 维护
 	QuotaAffRebate        int                        `json:"quota_aff_rebate" gorm:"type:bigint;not null;default:0;column:quota_aff_rebate"`
 	QuotaInviteBonus      int                        `json:"quota_invite_bonus" gorm:"type:bigint;not null;default:0;column:quota_invite_bonus"`
@@ -861,6 +862,7 @@ func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool) error {
 		"aff_history",
 		"auth_version",
 		"quota_topup",
+		"topup_funds",
 		"quota_aff_rebate",
 		"quota_invite_bonus",
 		"quota_gift",

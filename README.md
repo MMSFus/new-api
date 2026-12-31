@@ -71,6 +71,7 @@ This repository is a customized fork of [QuantumNous/new-api](https://github.com
 - **Channel cost billing:** per-channel upstream ratios, cost details, and a background job that backfills historical costs.
 - **Simulated prompt cache:** channels can simulate prompt cache hits, with hit-rate ranges and cache audit in logs.
 - **Balance buckets:** group-available balances, and unknown-source balances counted as gifts instead of top-ups.
+- **Waffo Pancake refunds** are available under Wallet → Order History. Refund unused credit within 72 hours of settlement or submit a reason for review through day 14. After that, email support with the order number. Support tickets are in development.
 - **Config groups:** automatic group routing, and the pricing panel shows config groups.
 - **Rate limits:** global and private limits separated by call group.
 - **Session recorder:** built into the server, filterable by channel, group, and model.

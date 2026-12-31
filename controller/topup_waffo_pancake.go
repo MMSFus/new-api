@@ -551,6 +551,14 @@ func WaffoPancakeWebhook(c *gin.Context) {
 	}
 
 	logger.LogInfo(c.Request.Context(), common.LogText("Waffo Pancake webhook signature verified event_type=%s event_id=%s order_id=%s client_ip=%s", event.NormalizedEventType(), event.ID, event.Data.OrderID, c.ClientIP()))
+	if event.NormalizedEventType() == "refund.succeeded" || event.NormalizedEventType() == "refund.failed" {
+		if err := service.HandlePancakeRefundEvent(event); err != nil {
+			c.String(http.StatusInternalServerError, "retry")
+			return
+		}
+		c.String(http.StatusOK, "OK")
+		return
+	}
 	if event.NormalizedEventType() != "order.completed" {
 		c.String(http.StatusOK, "OK")
 		return
@@ -606,7 +614,7 @@ func WaffoPancakeWebhook(c *gin.Context) {
 		}
 		err = service.ReconcilePancakeTopUp(c.Request.Context(), tradeNo, &event.Data)
 	} else {
-		err = model.RechargeWaffoPancake(tradeNo)
+		err = service.CompletePancakeWebhookPayment(c.Request.Context(), tradeNo, &event.Data)
 	}
 	if err != nil {
 		logger.LogError(c.Request.Context(), common.LogText("Waffo Pancake top-up processing failed trade_no=%s event_id=%s order_id=%s client_ip=%s error=%q", tradeNo, event.ID, event.Data.OrderID, c.ClientIP(), err.Error()))
