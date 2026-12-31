@@ -156,6 +156,7 @@ export type SystemTaskFilters = {
 export type SiteSettings = {
   Notice: string
   SystemName: string
+  SupportEmail: string
   Logo: string
   Footer: string
   About: string

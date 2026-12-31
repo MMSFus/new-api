@@ -32,6 +32,9 @@ import type {
   AffiliateCodeResponse,
   AffiliateTransferResponse,
   BillingHistoryResponse,
+  RefundAction,
+  TopupRecord,
+  TopupRefund,
   CompleteOrderRequest,
   CreemPaymentRequest,
   CreemPaymentResponse,
@@ -224,7 +227,8 @@ export async function getUserBillingHistory(
 export async function getAllBillingHistory(
   page: number,
   pageSize: number,
-  keyword?: string
+  keyword?: string,
+  pendingRefunds = false
 ): Promise<ApiResponse<BillingHistoryResponse>> {
   const params = new URLSearchParams({
     p: page.toString(),
@@ -233,8 +237,41 @@ export async function getAllBillingHistory(
   if (keyword) {
     params.append('keyword', keyword)
   }
+  if (pendingRefunds) params.set('refunds', 'pending')
   const res = await api.get(`/api/user/topup?${params.toString()}`)
   return res.data
+}
+
+/** The offer must match the snapshot the user saw in the confirmation. */
+export async function updatePancakeRefund(
+  record: TopupRecord,
+  action: RefundAction,
+  reason: string
+): Promise<ApiResponse<TopupRefund>> {
+  const trade_no = record.trade_no
+  if (action === 'request') {
+    const response = await api.post('/api/user/waffo-pancake/refund', {
+      trade_no,
+      offer: record.refund_offer,
+      reason,
+    })
+    return response.data
+  }
+  const reference = record.refund?.reference
+  if (action === 'sync') {
+    const response = await api.post('/api/user/topup/refund/sync', {
+      trade_no,
+      reference,
+    })
+    return response.data
+  }
+  const response = await api.post('/api/user/topup/refund/review', {
+    trade_no,
+    reference,
+    decision: action,
+    reason,
+  })
+  return response.data
 }
 
 /**

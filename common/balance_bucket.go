@@ -39,8 +39,10 @@ func IsBalanceBucket(name string) bool {
 
 // BalanceLedgerEntry 记录一次扣费从某个桶扣走的额度。
 type BalanceLedgerEntry struct {
-	Bucket string `json:"bucket"`
-	Amount int    `json:"amount"`
+	Bucket       string `json:"bucket"`
+	TopupID      int    `json:"topup_id,omitempty"`       // Original Pancake credit, if any.
+	AfterTopupID int    `json:"after_topup_id,omitempty"` // Position of other funds in FIFO order.
+	Amount       int    `json:"amount"`
 }
 
 // BalanceLedger 按扣费发生顺序记录各桶扣减量，退款时从尾部（后进先出）
@@ -61,7 +63,7 @@ func (l *BalanceLedger) Add(bucket string, amount int) {
 	if amount <= 0 {
 		return
 	}
-	if n := len(*l); n > 0 && (*l)[n-1].Bucket == bucket {
+	if n := len(*l); n > 0 && (*l)[n-1].Bucket == bucket && (*l)[n-1].TopupID == 0 && (*l)[n-1].AfterTopupID == 0 {
 		(*l)[n-1].Amount += amount
 		return
 	}
@@ -71,7 +73,11 @@ func (l *BalanceLedger) Add(bucket string, amount int) {
 // Append 依序追加另一本账。
 func (l *BalanceLedger) Append(other BalanceLedger) {
 	for _, entry := range other {
-		l.Add(entry.Bucket, entry.Amount)
+		if entry.TopupID != 0 || entry.AfterTopupID != 0 {
+			*l = append(*l, entry)
+		} else {
+			l.Add(entry.Bucket, entry.Amount)
+		}
 	}
 }
 
@@ -91,9 +97,10 @@ func (l *BalanceLedger) PopTail(amount int) (removed BalanceLedger, remaining in
 		last := len(*l) - 1
 		entry := (*l)[last]
 		take := min(entry.Amount, remaining)
-		removed = append(removed, BalanceLedgerEntry{Bucket: entry.Bucket, Amount: take})
+		entry.Amount = take
+		removed = append(removed, entry)
 		remaining -= take
-		if take == entry.Amount {
+		if take == (*l)[last].Amount {
 			*l = (*l)[:last]
 		} else {
 			(*l)[last].Amount -= take

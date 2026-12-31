@@ -434,6 +434,11 @@ export function WaffoPancakeSettingsSection({
               )}
             </li>
             <li>
+              {t(
+                'Subscribe to order.completed, refund.succeeded and refund.failed for wallet top-ups and refunds.'
+              )}
+            </li>
+            <li>
               {t('Configure at:')}{' '}
               <a
                 href={PANCAKE_DASHBOARD_URL}

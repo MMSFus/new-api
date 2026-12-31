@@ -61,14 +61,15 @@ func (e *GroupBalanceInsufficientError) Is(target error) bool {
 
 // BalanceBuckets 是用户余额的分桶快照。
 type BalanceBuckets struct {
-	Topup       int `json:"topup"`
-	AffRebate   int `json:"aff_rebate"`
-	InviteBonus int `json:"invite_bonus"`
-	Gift        int `json:"gift"`
-	Debt        int `json:"debt"`
+	funds       *topupFunds // Only set during wallet mutations.
+	Topup       int         `json:"topup"`
+	AffRebate   int         `json:"aff_rebate"`
+	InviteBonus int         `json:"invite_bonus"`
+	Gift        int         `json:"gift"`
+	Debt        int         `json:"debt"`
 }
 
-var balanceBucketColumns = []string{"quota", "quota_topup", "quota_aff_rebate", "quota_invite_bonus", "quota_gift", "quota_debt"}
+var balanceBucketColumns = []string{"quota", "quota_topup", "quota_aff_rebate", "quota_invite_bonus", "quota_gift", "quota_debt", "topup_funds"}
 
 func (b *BalanceBuckets) ptr(bucket string) *int {
 	switch bucket {
@@ -149,7 +150,11 @@ func (b *BalanceBuckets) debit(order []string, amount int, overdraft bool) (comm
 		n := min(*p, remaining)
 		*p -= n
 		remaining -= n
-		ledger.Add(bucket, n)
+		if bucket == common.BalanceBucketTopup && b.funds != nil {
+			b.funds.spend(n, &ledger)
+		} else {
+			ledger.Add(bucket, n)
+		}
 	}
 	if overdraft && remaining > 0 {
 		b.Debt -= remaining
@@ -235,12 +240,27 @@ func mutateUserBalanceTx(tx *gorm.DB, userId int, fn balanceMutation) (int, erro
 func applyUserBalanceMutationTx(tx *gorm.DB, row *User, fn balanceMutation) (int, error) {
 	userId := row.Id
 	original := row.BalanceBuckets()
-	after := original.normalize(row.Quota)
+	funds, err := row.topupFunds(common.GetTimestamp())
+	if err != nil {
+		return 0, err
+	}
+	after := original
+	after.funds = funds
+	after = after.normalize(row.Quota)
 	if err := fn(&after); err != nil {
 		return 0, err
 	}
 	newQuota := after.Total()
-	if after == original && newQuota == row.Quota {
+	// Reserved funds must fit back in the wallet if a refund is rejected.
+	if funds.Held < 0 || (newQuota > row.Quota && newQuota > common.MaxWalletQuota-funds.Held) {
+		return 0, ErrWalletQuotaLimitExceeded
+	}
+	raw, err := funds.encode()
+	if err != nil {
+		return 0, err
+	}
+	after.funds = nil
+	if after == original && newQuota == row.Quota && raw == row.TopupFunds {
 		return 0, nil
 	}
 	result := tx.Model(&User{}).
@@ -248,6 +268,7 @@ func applyUserBalanceMutationTx(tx *gorm.DB, row *User, fn balanceMutation) (int
 			userId, row.Quota, original.Topup, original.AffRebate, original.InviteBonus, original.Gift, original.Debt).
 		Updates(map[string]any{
 			"quota":              newQuota,
+			"topup_funds":        raw,
 			"quota_topup":        after.Topup,
 			"quota_aff_rebate":   after.AffRebate,
 			"quota_invite_bonus": after.InviteBonus,
@@ -302,7 +323,11 @@ func mutateUserBalance(userId int, fn balanceMutation) (int, error) {
 
 func creditMutation(bucket string, amount int, limitErr error) balanceMutation {
 	return func(b *BalanceBuckets) error {
-		if b.Total() > common.MaxWalletQuota-amount {
+		limit := common.MaxWalletQuota - amount
+		if b.funds != nil {
+			limit -= b.funds.Held
+		}
+		if b.Total() > limit {
 			return limitErr
 		}
 		b.credit(bucket, amount)
@@ -451,7 +476,9 @@ func (b *BalanceBuckets) refund(entries common.BalanceLedger) error {
 		}
 	}
 	for _, entry := range entries {
-		if entry.Bucket != common.BalanceBucketDebt {
+		if entry.Bucket == common.BalanceBucketTopup {
+			b.restoreTopup(entry)
+		} else if entry.Bucket != common.BalanceBucketDebt {
 			b.credit(entry.Bucket, entry.Amount)
 		}
 	}
@@ -572,6 +599,7 @@ func AdjustUserBalanceBucket(userID, operatorRole int, bucket, mode string, valu
 		adjustment = UserBalanceBucketAdjustment{UserID: user.Id, Username: user.Username, Bucket: bucket}
 		return applyUserBalanceMutationTx(tx, &user, func(b *BalanceBuckets) error {
 			adjustment.Before = *b
+			adjustment.Before.funds = nil
 			current := b.Get(bucket)
 			switch mode {
 			case "add":
@@ -583,14 +611,19 @@ func AdjustUserBalanceBucket(userID, operatorRole int, bucket, mode string, valu
 				if value > current {
 					return fmt.Errorf("%w: 当前余额 %s", ErrBalanceBucketInsufficient, logger.FormatQuota(current))
 				}
-				*b.ptr(bucket) -= value
+				b.debit([]string{bucket}, value, false)
 			case "override":
 				if b.Total()-current > common.MaxWalletQuota-value {
 					return ErrWalletQuotaLimitExceeded
 				}
-				*b.ptr(bucket) = value
+				if current > value {
+					b.debit([]string{bucket}, current-value, false)
+				} else {
+					*b.ptr(bucket) = value
+				}
 			}
 			adjustment.After = *b
+			adjustment.After.funds = nil
 			return nil
 		})
 	})

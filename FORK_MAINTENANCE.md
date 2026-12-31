@@ -30,6 +30,16 @@ Merge sync pull requests with **Create a merge commit**. Squash or rebase merges
 - Check pending Stripe top-ups and subscriptions before changing order identifiers. Reconcile any outstanding legacy orders with the payment provider before deployment.
 - Keep pluginkit in the Docker module download stage and in the independent module checks alongside relaykit and tokenkit.
 
+## Waffo Pancake wallet refunds
+
+- In the Pancake dashboard, subscribe the existing `/api/waffo-pancake/webhook/test` and `/api/waffo-pancake/webhook/prod` endpoints in their matching environments to `order.completed`, `refund.succeeded` and `refund.failed`. Use the same merchant credentials and store as checkout. The server signs merchant refund requests. Customer and reviewer comments stay on this site.
+- Set **System Settings → Site & Branding → System Information → Support email** (`SupportEmail`) to publish a contact address. It is empty by default. The support-ticket label indicates a feature in development.
+- Only successful Waffo Pancake wallet top-ups qualify. Ordinary Waffo and subscriptions are excluded. Orders without verifiable payment and usage details, including pre-upgrade credits, go to support. Deploy the wallet changes to all writers together so each debit records its source.
+- In **Wallet → Order History**, a customer can refund the unused portion through 72 hours after settlement. After 72 hours and through 14 days they must enter a reason. Later requests go to support. Windows use elapsed time from the local credit transaction. A submitted review may finish after the deadline.
+- Within the top-up bucket, earlier credits are spent first. Reversals restore their original allocation. Refundable money is the unused fraction of the original amount paid, rounded down to a whole minor currency unit. Any residual credit stays in the wallet. The site holds the corresponding credit while waiting for review or channel confirmation. Rejection and confirmed failure release it. A successful refund consumes the hold once and leaves the original payment marked successful to prevent duplicate credit.
+- Administrators can filter **Pending refunds** in Order History. Another administrator must review an administrator’s own request. Rejection requires a reason visible to the customer and closes that request. A failed payment-channel refund may be requested again while eligible.
+- If a response or notification is lost, select **Check refund status**. The server checks the merchant ticket and executed record. Between one minute and 23 hours after submission, if both are absent and no ticket was recorded, it can resubmit with the original idempotency key. Ambiguous outcomes keep the hold. For unresolved discrepancies, verify the payment and refund reference in Pancake and resend the matching webhook. Avoid issuing an independent refund while the original request is unresolved.
+
 ## Image publishing
 
 CI (`.github/workflows/fork-ci.yml`) replaces the upstream `ci.yml`, which is kept unmodified so upstream syncs do not conflict, and is disabled in the fork's Actions settings.

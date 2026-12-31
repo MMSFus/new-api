@@ -2,10 +2,14 @@ package service
 
 import (
 	"context"
+	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/pem"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -38,6 +42,7 @@ type fakePancakeAPI struct {
 	bodies    map[string][]map[string]any
 	graphql   string
 	failPaths map[string]bool
+	refund    func(http.ResponseWriter)
 }
 
 func (f *fakePancakeAPI) calls(path string) []map[string]any {
@@ -49,6 +54,8 @@ func (f *fakePancakeAPI) calls(path string) []map[string]any {
 func newFakePancakeAPI(t *testing.T, graphql string) *fakePancakeAPI {
 	t.Helper()
 	f := &fakePancakeAPI{bodies: map[string][]map[string]any{}, graphql: graphql, failPaths: map[string]bool{}}
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
 		var body map[string]any
@@ -56,6 +63,7 @@ func newFakePancakeAPI(t *testing.T, graphql string) *fakePancakeAPI {
 		f.mu.Lock()
 		f.bodies[r.URL.Path] = append(f.bodies[r.URL.Path], body)
 		fail := f.failPaths[r.URL.Path]
+		graphql, refund := f.graphql, f.refund
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		if fail {
@@ -64,8 +72,23 @@ func newFakePancakeAPI(t *testing.T, graphql string) *fakePancakeAPI {
 			return
 		}
 		switch r.URL.Path {
+		case "/v1/actions/refund-ticket/create-ticket":
+			assert.Equal(t, testPancakeMerchantID, r.Header.Get("X-Merchant-Id"))
+			assert.Equal(t, body["refundTicketMerchantExternalId"], r.Header.Get("X-Idempotency-Key"))
+			assert.NotEmpty(t, r.Header.Get("X-Timestamp"))
+			digest := sha256.Sum256(raw)
+			canonical := "POST\n" + r.URL.Path + "\n" + r.Header.Get("X-Timestamp") + "\n" + base64.StdEncoding.EncodeToString(digest[:])
+			signed := sha256.Sum256([]byte(canonical))
+			signature, err := base64.StdEncoding.DecodeString(r.Header.Get("X-Signature"))
+			assert.NoError(t, err)
+			assert.NoError(t, rsa.VerifyPKCS1v15(&key.PublicKey, crypto.SHA256, signed[:], signature))
+			if refund != nil {
+				refund(w)
+				return
+			}
+			http.Error(w, "unexpected refund", http.StatusBadRequest)
 		case "/v1/graphql":
-			_, _ = io.WriteString(w, `{"data":`+f.graphql+`}`)
+			_, _ = io.WriteString(w, `{"data":`+graphql+`}`)
 		case "/v1/actions/auth/issue-session-token":
 			_, _ = io.WriteString(w, `{"data":{"token":"tok","expiresAt":"z"}}`)
 		case "/v1/actions/checkout/create-session":
@@ -76,8 +99,6 @@ func newFakePancakeAPI(t *testing.T, graphql string) *fakePancakeAPI {
 	}))
 	t.Cleanup(srv.Close)
 
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	require.NoError(t, err)
 	der, err := x509.MarshalPKCS8PrivateKey(key)
 	require.NoError(t, err)
 
@@ -381,7 +402,7 @@ func TestPancakeReconcileSDK(t *testing.T) {
 	require.NoError(t, err)
 	order := model.TopUp{TradeNo: model.PancakeMCTradePrefix + q.ID, UserId: q.User, Amount: q.Amount, Currency: q.Currency, Money: 1.49, PaymentProvider: model.PaymentProviderWaffoPancake, Status: common.TopUpStatusPending, CreditQuota: q.Quota, PricingSnapshot: string(raw)}
 	require.NoError(t, order.Insert())
-	event := &WaffoPancakeWebhookData{OrderID: "ord", PaymentID: "other", Currency: "USD", Amount: "1.59"}
+	event := &WaffoPancakeWebhookData{Mode: "test", StoreID: testPancakeStoreID, OrderID: "ord", PaymentID: "other", Currency: "USD", Amount: "1.59"}
 	require.Error(t, ReconcilePancakeTopUp(t.Context(), order.TradeNo, event))
 	event.PaymentID = "pay"
 	event.Amount = "0.01"
@@ -398,4 +419,150 @@ func TestPancakeReconcileSDK(t *testing.T) {
 	require.NoError(t, model.DB.First(&user, 42).Error)
 	assert.Equal(t, q.Quota, user.Quota)
 	require.Len(t, api.calls("/v1/graphql"), 3)
+	require.NoError(t, model.AttachRefundOffers(42, []*model.TopUp{saved}))
+	require.Equal(t, &model.RefundOffer{Mode: "self", Quota: q.Quota, Amount: "1.59"}, saved.RefundOffer, "refund the tax-inclusive payment in the order currency, not the local FX amount")
+}
+
+// Start from a real payment and a partial debit. Only the provider is simulated.
+func pendingPancakeRefund(t *testing.T) (*fakePancakeAPI, *model.TopUp, WaffoPancakeWebhookEvent) {
+	t.Helper()
+	api := newFakePancakeAPI(t, `{"payments":[{"id":"PAY_one","orderId":"ORD_one","orderMerchantExternalId":"trade","status":"succeeded","currency":"USD","amount":"10.00","refundStatus":"none","snapshotAmountDetails":{"subtotal":"9.00","listTotal":"10.00","taxAmount":"1.00","currency":"USD","total":"10.00"},"amountDetails":{"amount":"10.00","refundedAmount":"0.00"}}]}`)
+	setupPancakeSaveDB(t)
+	oldDB, unit := model.LOG_DB, common.QuotaPerUnit
+	model.LOG_DB, common.QuotaPerUnit = model.DB, 100
+	t.Cleanup(func() { model.LOG_DB, common.QuotaPerUnit = oldDB, unit })
+	require.NoError(t, model.DB.AutoMigrate(&model.User{}, &model.TopUp{}, &model.Log{}))
+	require.NoError(t, model.DB.Create(&model.User{Id: 42, Username: "buyer"}).Error)
+	o := &model.TopUp{TradeNo: "trade", UserId: 42, Amount: 1, Money: 9, Currency: "USD", PaymentProvider: model.PaymentProviderWaffoPancake, Status: common.TopUpStatusPending}
+	require.NoError(t, o.Insert())
+	// A signed order.completed notification omitted the payment ID.
+	require.NoError(t, CompletePancakeWebhookPayment(t.Context(), o.TradeNo, &WaffoPancakeWebhookData{Mode: "test", StoreID: testPancakeStoreID, OrderID: "ORD_one", Currency: "USD", Amount: "10.00"}))
+	_, err := model.ReserveUserBalance(o.UserId, "default", 25)
+	require.NoError(t, err)
+	o = model.GetTopUpByTradeNo(o.TradeNo)
+	require.NotNil(t, o)
+	require.NoError(t, model.AttachRefundOffers(o.UserId, []*model.TopUp{o}))
+	require.Equal(t, &model.RefundOffer{Mode: "self", Quota: 75, Amount: "7.50"}, o.RefundOffer)
+	o, err = model.RequestPancakeRefund(o.UserId, o.TradeNo, "private reason", *o.RefundOffer)
+	require.NoError(t, err)
+	event := WaffoPancakeWebhookEvent{StoreID: testPancakeStoreID, Mode: "test", EventType: "refund.succeeded", Data: WaffoPancakeWebhookData{OrderMerchantExternalID: "trade", OrderID: "ORD_one", PaymentID: "PAY_one", Currency: "USD", Amount: "7.5", RefundReference: o.Refund.Reference, RefundStatus: "succeeded"}}
+	return api, o, event
+}
+
+func TestPancakeRefundMerchantAndCallbacks(t *testing.T) {
+	api, o, event := pendingPancakeRefund(t)
+	api.refund = func(w http.ResponseWriter) {
+		_, _ = fmt.Fprintf(w, `{"data":{"ticket":{"id":"TKT_one","subjectId":"PAY_one","status":"processing","refundTicketMerchantExternalId":%q}}}`, o.Refund.Reference)
+	}
+	submitted, err := SubmitPancakeRefund(t.Context(), o)
+	require.NoError(t, err)
+	assert.Equal(t, model.RefundProcessing, submitted.Refund.State)
+	assert.Equal(t, "TKT_one", submitted.Refund.TicketID)
+	calls := api.calls(refundTicketPath)
+	require.Len(t, calls, 1)
+	assert.Equal(t, "PAY_one", calls[0]["paymentId"])
+	assert.Equal(t, o.Refund.Reference, calls[0]["refundTicketMerchantExternalId"])
+	assert.Equal(t, map[string]any{"currency": "USD", "amount": "7.50"}, calls[0]["requestedAmount"])
+	assert.NotContains(t, calls[0]["reason"], o.Refund.Reason)
+	for _, change := range []func(*WaffoPancakeWebhookEvent){
+		func(e *WaffoPancakeWebhookEvent) { e.Mode = "prod" },
+		func(e *WaffoPancakeWebhookEvent) { e.Data.RefundStatus = "failed" },
+		func(e *WaffoPancakeWebhookEvent) { e.Data.PaymentID = "another payment" },
+		func(e *WaffoPancakeWebhookEvent) { e.Data.Amount = "10.00" },
+		func(e *WaffoPancakeWebhookEvent) { e.Data.Currency = "CNY" },
+	} {
+		wrong := event
+		change(&wrong)
+		assert.Error(t, HandlePancakeRefundEvent(&wrong))
+	}
+	stale := event
+	stale.Data.RefundReference = "old_reference"
+	require.NoError(t, HandlePancakeRefundEvent(&stale))
+	assert.Equal(t, model.RefundProcessing, model.GetTopUpByTradeNo(o.TradeNo).Refund.State)
+	for range 2 {
+		require.NoError(t, HandlePancakeRefundEvent(&event))
+	}
+	assert.Equal(t, model.RefundSucceeded, model.GetTopUpByTradeNo(o.TradeNo).Refund.State)
+	var user model.User
+	require.NoError(t, model.DB.First(&user, o.UserId).Error)
+	assert.Zero(t, user.Quota)
+}
+
+func TestPancakeRefundFailureBeforeTicketResponse(t *testing.T) {
+	api, o, event := pendingPancakeRefund(t)
+	event.EventType, event.Data.RefundStatus = "refund.failed", "failed"
+	api.refund = func(w http.ResponseWriter) {
+		assert.NoError(t, HandlePancakeRefundEvent(&event))
+		_, _ = fmt.Fprintf(w, `{"data":{"ticket":{"id":"TKT_one","subjectId":"PAY_one","status":"processing","refundTicketMerchantExternalId":%q}}}`, o.Refund.Reference)
+	}
+	result, err := SubmitPancakeRefund(t.Context(), o)
+	require.NoError(t, err)
+	assert.Equal(t, model.RefundFailed, result.Refund.State)
+	require.NoError(t, HandlePancakeRefundEvent(&event))
+	var user model.User
+	require.NoError(t, model.DB.First(&user, o.UserId).Error)
+	assert.Equal(t, 75, user.Quota)
+	require.NoError(t, model.AttachRefundOffers(o.UserId, []*model.TopUp{result}))
+	retry, err := model.RequestPancakeRefund(o.UserId, o.TradeNo, "", *result.RefundOffer)
+	require.NoError(t, err)
+	assert.NotEqual(t, o.Refund.Reference, retry.Refund.Reference)
+	require.NoError(t, HandlePancakeRefundEvent(&event))
+	assert.Equal(t, model.RefundProcessing, model.GetTopUpByTradeNo(o.TradeNo).Refund.State)
+}
+
+func TestPancakeRefundReconciliation(t *testing.T) {
+	api, o, _ := pendingPancakeRefund(t)
+	api.refund = func(w http.ResponseWriter) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = io.WriteString(w, "unconfirmed")
+	}
+	_, err := SubmitPancakeRefund(t.Context(), o)
+	require.ErrorIs(t, err, refundUnconfirmed)
+	api.mu.Lock()
+	api.graphql = `{"refunds":[],"refundTickets":[]}`
+	api.mu.Unlock()
+	_, err = SyncPancakeRefund(t.Context(), o)
+	require.ErrorIs(t, err, refundUnconfirmed)
+	require.Len(t, api.calls(refundTicketPath), 1)
+	require.NoError(t, model.DB.Model(o).Update("refund_submitted_at", common.GetTimestamp()-120).Error)
+	o = model.GetTopUpByTradeNo(o.TradeNo)
+	api.mu.Lock()
+	api.failPaths[refundTicketPath] = true
+	api.mu.Unlock()
+	_, err = SyncPancakeRefund(t.Context(), o)
+	require.ErrorIs(t, err, refundUnconfirmed)
+	calls := api.calls(refundTicketPath)
+	require.Len(t, calls, 2)
+	assert.Equal(t, calls[0], calls[1])
+	require.Equal(t, model.RefundProcessing, model.GetTopUpByTradeNo(o.TradeNo).Refund.State)
+	api.mu.Lock()
+	api.graphql = fmt.Sprintf(`{"refunds":[],"refundTickets":[{"id":"ticket","status":"processing","refundTicketMerchantExternalId":%q}]}`, o.Refund.Reference)
+	api.mu.Unlock()
+	current, err := SyncPancakeRefund(t.Context(), o)
+	require.NoError(t, err)
+	require.Equal(t, "ticket", current.Refund.TicketID)
+	for _, amount := range []string{"9.00", "7.50"} {
+		api.mu.Lock()
+		api.graphql = fmt.Sprintf(`{"refunds":[{"ticketId":"ticket","status":"succeeded","orderMerchantExternalId":"trade","paymentId":"PAY_one","refundTicketMerchantExternalId":%q,"pspAmountDetails":{"currency":"USD","amount":%q}}],"refundTickets":[]}`, o.Refund.Reference, amount)
+		api.mu.Unlock()
+		result, err := SyncPancakeRefund(t.Context(), current)
+		if amount == "9.00" {
+			require.ErrorIs(t, err, refundUnconfirmed)
+			continue
+		}
+		require.NoError(t, err)
+		assert.Equal(t, model.RefundSucceeded, result.Refund.State)
+	}
+	assert.Len(t, api.calls(refundTicketPath), 2)
+}
+
+func TestPancakeRefundProviderRejectsRequest(t *testing.T) {
+	api, o, _ := pendingPancakeRefund(t)
+	api.failPaths[refundTicketPath] = true
+	result, err := SubmitPancakeRefund(t.Context(), o)
+	require.NoError(t, err)
+	assert.Equal(t, model.RefundFailed, result.Refund.State)
+	var user model.User
+	require.NoError(t, model.DB.First(&user, o.UserId).Error)
+	assert.Equal(t, 75, user.QuotaTopup)
 }

@@ -16,7 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Search, Copy, Check, ChevronLeft, ChevronRight } from 'lucide-react'
+import {
+  Search,
+  Copy,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  RefreshCw,
+} from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -57,8 +64,12 @@ import {
   getPaymentMethodName,
   formatTimestamp,
 } from '../../lib/billing'
+import { PancakeRefundPanel } from './pancake-refund-panel'
 
 interface BillingHistoryDialogProps {
+  userId?: number
+  supportEmail?: string
+  onWalletChange?: () => Promise<void>
   open: boolean
   onOpenChange: (open: boolean) => void
 }
@@ -66,6 +77,9 @@ interface BillingHistoryDialogProps {
 export function BillingHistoryDialog({
   open,
   onOpenChange,
+  userId,
+  supportEmail,
+  onWalletChange,
 }: BillingHistoryDialogProps) {
   const { t } = useTranslation()
   const {
@@ -81,12 +95,19 @@ export function BillingHistoryDialog({
     handlePageSizeChange,
     handleSearch,
     handleCompleteOrder,
-  } = useBillingHistory()
+    refresh,
+    pendingRefunds,
+    togglePendingRefunds,
+  } = useBillingHistory({ enabled: open })
 
   const [confirmTradeNo, setConfirmTradeNo] = useState<string | null>(null)
   const { copyToClipboard, copiedText } = useCopyToClipboard({ notify: false })
 
   const totalPages = Math.ceil(total / pageSize)
+
+  const refreshWallet = async () => {
+    await Promise.all([refresh(), onWalletChange?.()])
+  }
 
   const handleConfirmComplete = async () => {
     if (confirmTradeNo) {
@@ -111,6 +132,16 @@ export function BillingHistoryDialog({
         bodyClassName='space-y-3'
       >
         <div className='min-h-0 space-y-3'>
+          {isAdmin && (
+            <Button
+              variant={pendingRefunds ? 'default' : 'outline'}
+              size='sm'
+              aria-pressed={pendingRefunds}
+              onClick={togglePendingRefunds}
+            >
+              {t('Pending refunds')}
+            </Button>
+          )}
           {/* Search and Filter Bar */}
           <div className='flex items-center gap-2'>
             <div className='relative flex-1'>
@@ -146,6 +177,15 @@ export function BillingHistoryDialog({
                 </SelectGroup>
               </SelectContent>
             </Select>
+            <Button
+              aria-label={t('Refresh')}
+              size='icon'
+              variant='outline'
+              disabled={loading}
+              onClick={() => void refreshWallet()}
+            >
+              <RefreshCw aria-hidden='true' />
+            </Button>
           </div>
 
           {/* Records List */}
@@ -178,7 +218,9 @@ export function BillingHistoryDialog({
             {!loading && records.length === 0 && (
               <div className='text-muted-foreground flex min-h-40 flex-col items-center justify-center py-10 text-center'>
                 <p className='text-sm font-medium'>
-                  {t('No billing records found')}
+                  {pendingRefunds
+                    ? t('No pending refunds')
+                    : t('No billing records found')}
                 </p>
                 <p className='mt-1 text-xs'>
                   {keyword
@@ -287,6 +329,19 @@ export function BillingHistoryDialog({
                         </div>
                       </div>
 
+                      {record.status === 'success' &&
+                        record.payment_provider === 'waffo_pancake' && (
+                          <PancakeRefundPanel
+                            record={record}
+                            canReview={
+                              isAdmin &&
+                              userId != null &&
+                              record.user_id !== userId
+                            }
+                            supportEmail={supportEmail}
+                            onChanged={refreshWallet}
+                          />
+                        )}
                       {/* Admin Actions */}
                       {isAdmin && record.status === 'pending' && (
                         <div className='mt-4 flex justify-end'>

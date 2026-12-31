@@ -98,7 +98,11 @@ func GetTopUpInfo(c *gin.Context) {
 		}
 	}
 
+	common.OptionMapRWMutex.RLock()
+	supportEmail := common.OptionMap["SupportEmail"]
+	common.OptionMapRWMutex.RUnlock()
 	data := gin.H{
+		"support_email":                    supportEmail,
 		"enable_online_topup":              isEpayTopUpEnabled(),
 		"enable_stripe_topup":              isStripeTopUpEnabled(),
 		"enable_creem_topup":               isCreemTopUpEnabled(),
@@ -581,6 +585,10 @@ func GetUserTopUps(c *gin.Context) {
 		return
 	}
 
+	if err := model.AttachRefundOffers(c.GetInt("id"), topups); err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	pageInfo.SetTotal(int(total))
 	pageInfo.SetItems(topups)
 	common.ApiSuccess(c, pageInfo)
@@ -596,7 +604,9 @@ func GetAllTopUps(c *gin.Context) {
 		total  int64
 		err    error
 	)
-	if keyword != "" {
+	if c.Query("refunds") == "pending" {
+		topups, total, err = model.ListPancakeRefunds(pageInfo, keyword)
+	} else if keyword != "" {
 		topups, total, err = model.SearchAllTopUps(keyword, pageInfo)
 	} else {
 		topups, total, err = model.GetAllTopUps(pageInfo)
@@ -606,6 +616,10 @@ func GetAllTopUps(c *gin.Context) {
 		return
 	}
 
+	if err := model.AttachRefundOffers(c.GetInt("id"), topups); err != nil {
+		common.ApiError(c, err)
+		return
+	}
 	pageInfo.SetTotal(int(total))
 	pageInfo.SetItems(topups)
 	common.ApiSuccess(c, pageInfo)

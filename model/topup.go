@@ -16,29 +16,33 @@ const PancakeMCTradePrefix = "WAFFO_PANCAKE-MC-"
 
 // VerifiedPancakePayment contains only normalized fields from merchant reconciliation.
 type VerifiedPancakePayment struct {
-	ID, OrderID, Currency, Amount, PaidAmount, SettlementCurrency, SettlementAmount string
+	Mode, Store, ID, OrderID, Currency, Amount, PaidAmount, SettlementCurrency, SettlementAmount string
 }
 
 type TopUp struct {
-	PricingSnapshot    string  `json:"-" gorm:"type:text"`
-	CreditQuota        int     `json:"credit_quota,omitempty"`
-	CreditSymbol       string  `json:"credit_symbol,omitempty" gorm:"type:varchar(64)"`
-	ProviderPaymentID  string  `json:"-" gorm:"type:varchar(128)"`
-	ProviderOrderID    string  `json:"-" gorm:"type:varchar(128)"`
-	PaidAmount         string  `json:"paid_amount,omitempty" gorm:"type:varchar(64)"`
-	SettlementCurrency string  `json:"settlement_currency,omitempty" gorm:"type:varchar(16)"`
-	SettlementAmount   string  `json:"settlement_amount,omitempty" gorm:"type:varchar(64)"`
-	Id                 int     `json:"id"`
-	UserId             int     `json:"user_id" gorm:"index"`
-	Amount             int64   `json:"amount"`
-	Money              float64 `json:"money"`
-	Currency           string  `json:"currency,omitempty" gorm:"type:varchar(16)"`
-	TradeNo            string  `json:"trade_no" gorm:"unique;type:varchar(255);index"`
-	PaymentMethod      string  `json:"payment_method" gorm:"type:varchar(50)"`
-	PaymentProvider    string  `json:"payment_provider" gorm:"type:varchar(50);default:''"`
-	CreateTime         int64   `json:"create_time"`
-	CompleteTime       int64   `json:"complete_time"`
-	Status             string  `json:"status"`
+	PancakeMode        string        `json:"-" gorm:"type:varchar(8)"`
+	PancakeStore       string        `json:"-" gorm:"type:varchar(128)"`
+	Refund             PancakeRefund `json:"refund" gorm:"embedded;embeddedPrefix:refund_"`
+	RefundOffer        *RefundOffer  `json:"refund_offer,omitempty" gorm:"-"`
+	PricingSnapshot    string        `json:"-" gorm:"type:text"`
+	CreditQuota        int           `json:"credit_quota,omitempty"`
+	CreditSymbol       string        `json:"credit_symbol,omitempty" gorm:"type:varchar(64)"`
+	ProviderPaymentID  string        `json:"-" gorm:"type:varchar(128)"`
+	ProviderOrderID    string        `json:"-" gorm:"type:varchar(128)"`
+	PaidAmount         string        `json:"paid_amount,omitempty" gorm:"type:varchar(64)"`
+	SettlementCurrency string        `json:"settlement_currency,omitempty" gorm:"type:varchar(16)"`
+	SettlementAmount   string        `json:"settlement_amount,omitempty" gorm:"type:varchar(64)"`
+	Id                 int           `json:"id"`
+	UserId             int           `json:"user_id" gorm:"index"`
+	Amount             int64         `json:"amount"`
+	Money              float64       `json:"money"`
+	Currency           string        `json:"currency,omitempty" gorm:"type:varchar(16)"`
+	TradeNo            string        `json:"trade_no" gorm:"unique;type:varchar(255);index"`
+	PaymentMethod      string        `json:"payment_method" gorm:"type:varchar(50)"`
+	PaymentProvider    string        `json:"payment_provider" gorm:"type:varchar(50);default:''"`
+	CreateTime         int64         `json:"create_time"`
+	CompleteTime       int64         `json:"complete_time"`
+	Status             string        `json:"status"`
 }
 
 const (
@@ -91,10 +95,14 @@ func ValidateTopUpQuotaCapacity(userId int, creditedQuota int) error {
 	}
 
 	var user User
-	if err := DB.Select("quota").Where("id = ?", userId).First(&user).Error; err != nil {
+	if err := DB.Select("quota", "quota_topup", "topup_funds").Where("id = ?", userId).First(&user).Error; err != nil {
 		return err
 	}
-	if user.Quota > maxCurrentQuota {
+	funds, err := user.topupFunds(common.GetTimestamp())
+	if err != nil {
+		return err
+	}
+	if user.Quota > maxCurrentQuota-funds.Held {
 		return ErrTopUpQuotaLimitExceeded
 	}
 	return nil
@@ -296,6 +304,14 @@ func topUpQueryCutoff() int64 {
 	return common.GetTimestamp() - topUpQueryWindowSeconds
 }
 
+// Keep a hold visible until it is resolved, and show the decision for the
+// usual history window even if the review took longer than that window.
+func userTopUpHistory(tx *gorm.DB, userID int) *gorm.DB {
+	cutoff := topUpQueryCutoff()
+	return tx.Model(&TopUp{}).Where("user_id = ?", userID).
+		Where("create_time >= ? OR refund_completed_at >= ? OR refund_state IN ?", cutoff, cutoff, []string{RefundReview, RefundProcessing})
+}
+
 func GetUserTopUps(userId int, pageInfo *common.PageInfo) (topups []*TopUp, total int64, err error) {
 	// Start transaction
 	tx := DB.Begin()
@@ -308,17 +324,17 @@ func GetUserTopUps(userId int, pageInfo *common.PageInfo) (topups []*TopUp, tota
 		}
 	}()
 
-	cutoff := topUpQueryCutoff()
+	query := userTopUpHistory(tx, userId)
 
 	// Get total count within transaction
-	err = tx.Model(&TopUp{}).Where("user_id = ? AND create_time >= ?", userId, cutoff).Count(&total).Error
+	err = query.Count(&total).Error
 	if err != nil {
 		tx.Rollback()
 		return nil, 0, err
 	}
 
 	// Get paginated topups within same transaction
-	err = tx.Where("user_id = ? AND create_time >= ?", userId, cutoff).Order("id desc").Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Find(&topups).Error
+	err = query.Order("id desc").Limit(pageInfo.GetPageSize()).Offset(pageInfo.GetStartIdx()).Find(&topups).Error
 	if err != nil {
 		tx.Rollback()
 		return nil, 0, err
@@ -377,7 +393,7 @@ func SearchUserTopUps(userId int, keyword string, pageInfo *common.PageInfo) (to
 		}
 	}()
 
-	query := tx.Model(&TopUp{}).Where("user_id = ? AND create_time >= ?", userId, topUpQueryCutoff())
+	query := userTopUpHistory(tx, userId)
 	if keyword != "" {
 		pattern, perr := sanitizeLikePattern(keyword)
 		if perr != nil {
@@ -712,11 +728,6 @@ func CompletePancakePayment(tradeNo string, payment *VerifiedPancakePayment) (er
 				return ErrInvalidTopUpQuota
 			}
 			quotaToAdd = topUp.CreditQuota
-			topUp.PaidAmount = payment.PaidAmount
-			topUp.ProviderPaymentID = payment.ID
-			topUp.ProviderOrderID = payment.OrderID
-			topUp.SettlementCurrency = payment.SettlementCurrency
-			topUp.SettlementAmount = payment.SettlementAmount
 		} else {
 			quotaToAdd, err = common.WalletQuotaFromDecimalStrict(
 				decimal.NewFromInt(topUp.Amount).Mul(decimal.NewFromFloat(common.QuotaPerUnit)),
@@ -726,13 +737,25 @@ func CompletePancakePayment(tradeNo string, payment *VerifiedPancakePayment) (er
 			return ErrInvalidTopUpQuota
 		}
 
+		topUp.CreditQuota = quotaToAdd
+		if payment != nil {
+			topUp.PaidAmount = payment.PaidAmount
+			topUp.ProviderPaymentID = payment.ID
+			topUp.ProviderOrderID = payment.OrderID
+			topUp.SettlementCurrency = payment.SettlementCurrency
+			topUp.SettlementAmount = payment.SettlementAmount
+			topUp.PancakeMode, topUp.PancakeStore = payment.Mode, payment.Store
+		}
 		topUp.CompleteTime = common.GetTimestamp()
 		topUp.Status = common.TopUpStatusSuccess
 		if err := tx.Save(topUp).Error; err != nil {
 			return err
 		}
 
-		return creditTopUpQuota(tx, topUp.UserId, quotaToAdd, nil)
+		_, err = mutateUserBalanceTx(tx, topUp.UserId, func(b *BalanceBuckets) error {
+			return b.creditPancake(topUp)
+		})
+		return err
 	})
 
 	if err != nil {

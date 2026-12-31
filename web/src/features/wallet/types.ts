@@ -157,6 +157,7 @@ export interface TopupInfo {
   /** Minimum topup amount for Waffo */
   waffo_min_topup?: number
   /** Whether Waffo Pancake topup is enabled */
+  support_email?: string
   enable_waffo_pancake_topup?: boolean
   pancake_credit_symbol?: string
   pancake_rate_source?: string
@@ -280,10 +281,31 @@ export interface BalanceBuckets {
  */
 export type TopupStatus = 'success' | 'pending' | 'expired'
 
+export interface RefundOffer {
+  mode: 'self' | 'review' | 'empty' | 'small' | 'expired' | 'support'
+  amount?: string
+  quota?: number
+}
+
+export interface TopupRefund {
+  state?: 'review' | 'processing' | 'succeeded' | 'failed' | 'rejected'
+  reference?: string
+  quota?: number
+  amount?: string
+  reason?: string
+  rejection?: string
+  requested_at?: number
+}
+
+export type RefundAction = 'request' | 'approve' | 'reject' | 'sync'
+
 /**
  * Topup billing record
  */
 export interface TopupRecord {
+  payment_provider?: string
+  refund_offer?: RefundOffer
+  refund?: TopupRefund
   currency?: string
   credit_symbol?: string
   paid_amount?: string

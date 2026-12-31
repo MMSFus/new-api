@@ -16,13 +16,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery } from '@tanstack/react-query'
 import i18next from 'i18next'
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useCallback } from 'react'
 import { toast } from 'sonner'
 
 import { useIsAdmin } from '@/hooks/use-admin'
 import { useDebounce } from '@/hooks/use-debounce'
 import { handleServerError } from '@/lib/handle-server-error'
+import { createServerError } from '@/lib/server-error-message'
+import { useAuthStore } from '@/stores/auth-store'
 
 import {
   getUserBillingHistory,
@@ -30,13 +33,13 @@ import {
   completeOrder,
   isApiSuccess,
 } from '../api'
-import type { TopupRecord } from '../types'
 
 // ============================================================================
 // Billing History Hook
 // ============================================================================
 
 interface UseBillingHistoryOptions {
+  enabled?: boolean
   /** Initial page number */
   initialPage?: number
   /** Initial page size */
@@ -44,51 +47,58 @@ interface UseBillingHistoryOptions {
 }
 
 export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
-  const { initialPage = 1, initialPageSize = 10 } = options
+  const { initialPage = 1, initialPageSize = 10, enabled = true } = options
+  const [pendingRefunds, setPendingRefunds] = useState(false)
   const isAdmin = useIsAdmin()
 
-  const [records, setRecords] = useState<TopupRecord[]>([])
-  const [total, setTotal] = useState(0)
+  const viewerId = useAuthStore((state) => state.auth.user?.id)
   const [page, setPage] = useState(initialPage)
   const [pageSize, setPageSize] = useState(initialPageSize)
   const [keyword, setKeyword] = useState('')
   const debouncedKeyword = useDebounce(keyword)
-  const requestIdRef = useRef(0)
-  const [loading, setLoading] = useState(false)
   const [completing, setCompleting] = useState(false)
 
-  /**
-   * Fetch billing history
-   */
-  const fetchBillingHistory = useCallback(async () => {
-    const requestId = ++requestIdRef.current
-    setLoading(true)
-    try {
+  // Keep review queues separate from personal history and never reuse a
+  // previous viewer's offers or refund reasons after a change of account.
+  const { data, isFetching, refetch } = useQuery({
+    queryKey: [
+      'wallet',
+      'billing-history',
+      viewerId,
+      isAdmin,
+      pendingRefunds,
+      page,
+      pageSize,
+      debouncedKeyword,
+    ],
+    enabled: enabled && keyword === debouncedKeyword,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    queryFn: async () => {
       const response = isAdmin
-        ? await getAllBillingHistory(page, pageSize, debouncedKeyword)
+        ? await getAllBillingHistory(
+            page,
+            pageSize,
+            debouncedKeyword,
+            pendingRefunds
+          )
         : await getUserBillingHistory(page, pageSize, debouncedKeyword)
-
-      if (requestId !== requestIdRef.current) return
-
-      if (isApiSuccess(response) && response.data) {
-        setRecords(response.data.items || [])
-        setTotal(response.data.total || 0)
-      } else {
-        handleServerError(response, i18next.t('Failed to load billing history'))
-        setRecords([])
-        setTotal(0)
+      if (!isApiSuccess(response) || !response.data) {
+        throw createServerError(
+          response,
+          i18next.t('Failed to load billing history')
+        )
       }
-    } catch (error) {
-      if (requestId !== requestIdRef.current) return
-      handleServerError(error, i18next.t('Failed to load billing history'))
-      setRecords([])
-      setTotal(0)
-    } finally {
-      if (requestId === requestIdRef.current) {
-        setLoading(false)
-      }
+      return response.data
+    },
+  })
+  const fetchBillingHistory = useCallback(async () => {
+    const result = await refetch()
+    if (result.data && page > 1 && result.data.total <= (page - 1) * pageSize) {
+      setPage(Math.max(1, Math.ceil(result.data.total / pageSize)))
     }
-  }, [debouncedKeyword, isAdmin, page, pageSize])
+  }, [page, pageSize, refetch])
 
   /**
    * Complete a pending order (admin only)
@@ -122,50 +132,38 @@ export function useBillingHistory(options: UseBillingHistoryOptions = {}) {
     [isAdmin, fetchBillingHistory]
   )
 
-  /**
-   * Change page
-   */
   const handlePageChange = useCallback((newPage: number) => {
     setPage(newPage)
   }, [])
 
-  /**
-   * Change page size
-   */
   const handlePageSizeChange = useCallback((newPageSize: number) => {
     setPageSize(newPageSize)
     setPage(1) // Reset to first page when changing page size
   }, [])
 
-  /**
-   * Search by keyword
-   */
   const handleSearch = useCallback((newKeyword: string) => {
-    requestIdRef.current += 1
     setKeyword(newKeyword)
     setPage(1) // Reset to first page when searching
   }, [])
 
-  // Fetch data after the search draft has settled.
-  useEffect(() => {
-    if (keyword !== debouncedKeyword) return
-
-    fetchBillingHistory()
-  }, [debouncedKeyword, fetchBillingHistory, keyword])
-
   return {
-    records,
-    total,
+    records: data?.items ?? [],
+    total: data?.total ?? 0,
     page,
     pageSize,
     keyword,
-    loading,
+    loading: isFetching,
     completing,
     isAdmin,
     handlePageChange,
     handlePageSizeChange,
     handleSearch,
     handleCompleteOrder,
+    pendingRefunds,
+    togglePendingRefunds: () => {
+      setPage(1)
+      setPendingRefunds((prev) => !prev)
+    },
     refresh: fetchBillingHistory,
   }
 }
