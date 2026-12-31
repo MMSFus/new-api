@@ -18,16 +18,18 @@ import (
 // the buyer-local currency. Failed attempts are not successful payments.
 const pancakePaymentQuery = `query Reconcile($external: String!) {
  payments(filter: {orderMerchantExternalId: {eq: $external}}, limit: 100) {
- id orderId orderMerchantExternalId status currency amount refundStatus
+ id orderId orderMerchantExternalId status refundStatus
+ amount { amount currency display }
  snapshotAmountDetails { currency subtotal listTotal discountAmount taxAmount total }
- amountDetails { amount taxAmount refundedAmount settlementCurrency settlementAmount }
+ pspAmountDetails { amount currency settlementCurrency settlementAmount }
  }
 }`
 
 type pancakePayment struct {
-	ID, OrderID, OrderMerchantExternalID, Status, Currency, Amount, RefundStatus string
-	SnapshotAmountDetails                                                        struct{ Currency, Subtotal, ListTotal, DiscountAmount, TaxAmount, Total string }
-	AmountDetails                                                                struct{ Amount, TaxAmount, RefundedAmount, SettlementCurrency, SettlementAmount string }
+	ID, OrderID, OrderMerchantExternalID, Status, RefundStatus string
+	Amount                                                     struct{ Amount, Currency, Display string }
+	SnapshotAmountDetails                                      struct{ Currency, Subtotal, ListTotal, DiscountAmount, TaxAmount, Total string }
+	PSPAmountDetails                                           struct{ Amount, Currency, SettlementCurrency, SettlementAmount string } `json:"pspAmountDetails"`
 }
 
 var moneyPattern = regexp.MustCompile(`^[0-9]{1,18}([.][0-9]{1,12})?$`)
@@ -55,11 +57,11 @@ func verifyPancakePayment(q PancakeQuote, trade, orderID, paymentID string, rows
 		}
 		paid = row
 	}
-	if paid == nil || paid.ID == "" || paid.OrderID == "" || (orderID != "" && paid.OrderID != orderID) || (paymentID != "" && paid.ID != paymentID) || paid.Currency != q.Currency {
+	if paid == nil || paid.ID == "" || paid.OrderID == "" || (orderID != "" && paid.OrderID != orderID) || (paymentID != "" && paid.ID != paymentID) {
 		return nil, mismatch
 	}
-	s, d := paid.SnapshotAmountDetails, paid.AmountDetails
-	if s.Currency != q.Currency {
+	s, d := paid.SnapshotAmountDetails, paid.PSPAmountDetails
+	if s.Currency != q.Currency || paid.Amount.Currency != q.Currency || d.Currency != q.Currency {
 		return nil, mismatch
 	}
 	price, ok := paymentDecimal(q.Price, q.Currency)
@@ -74,31 +76,29 @@ func verifyPancakePayment(q PancakeQuote, trade, orderID, paymentID string, rows
 	if !ok {
 		return nil, mismatch
 	}
-	if d.TaxAmount != "" {
-		actualTax, valid := paymentDecimal(d.TaxAmount, q.Currency)
-		if !valid || !actualTax.Equal(tax) {
-			return nil, mismatch
-		}
-	}
 	subtotal, ok := paymentDecimal(s.Subtotal, q.Currency)
 	if !ok || !subtotal.Add(tax).Equal(total) || (!price.Equal(subtotal) && !price.Equal(total)) {
 		return nil, mismatch
 	}
-	for _, v := range []string{s.ListTotal, paid.Amount, d.Amount} {
+	// Money.amount is an integer string in minor units. Both Money.display
+	// and the PSP charge use major units. Check all against the snapshot.
+	if paid.Amount.Amount != total.Shift(setting.WaffoPancakeCurrencyScale(q.Currency)).StringFixed(0) {
+		return nil, mismatch
+	}
+	for _, v := range []string{s.ListTotal, paid.Amount.Display, d.Amount} {
 		n, ok := paymentDecimal(v, q.Currency)
 		if !ok || !n.Equal(total) {
 			return nil, mismatch
 		}
 	}
-	for _, v := range []string{s.DiscountAmount, d.RefundedAmount} {
-		if v != "" {
-			n, ok := paymentDecimal(v, q.Currency)
-			if !ok || !n.IsZero() {
-				return nil, mismatch
-			}
+	if s.DiscountAmount != "" {
+		discount, valid := paymentDecimal(s.DiscountAmount, q.Currency)
+		if !valid || !discount.IsZero() {
+			return nil, mismatch
 		}
 	}
-	if paid.RefundStatus != "" && !strings.EqualFold(paid.RefundStatus, "none") && !strings.EqualFold(paid.RefundStatus, "not_refunded") {
+	// The PSP object has no refunded amount. Require an explicit unrefunded payment.
+	if !strings.EqualFold(paid.RefundStatus, "none") && !strings.EqualFold(paid.RefundStatus, "not_refunded") {
 		return nil, mismatch
 	}
 	if d.SettlementCurrency != "" || d.SettlementAmount != "" {
@@ -110,7 +110,7 @@ func verifyPancakePayment(q PancakeQuote, trade, orderID, paymentID string, rows
 			return nil, mismatch
 		}
 	}
-	return &model.VerifiedPancakePayment{ID: paid.ID, OrderID: paid.OrderID, Currency: q.Currency, Amount: q.Price, PaidAmount: paid.Amount, SettlementCurrency: d.SettlementCurrency, SettlementAmount: d.SettlementAmount}, nil
+	return &model.VerifiedPancakePayment{ID: paid.ID, OrderID: paid.OrderID, Currency: q.Currency, Amount: q.Price, PaidAmount: paid.Amount.Display, SettlementCurrency: d.SettlementCurrency, SettlementAmount: d.SettlementAmount}, nil
 }
 
 // Query before both settlement and refund so the two paths use the same merchant data.

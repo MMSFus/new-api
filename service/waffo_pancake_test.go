@@ -66,6 +66,11 @@ func newFakePancakeAPI(t *testing.T, graphql string) *fakePancakeAPI {
 		graphql, refund := f.graphql, f.refund
 		f.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
+		if fail && r.URL.Path == "/v1/graphql" {
+			// GraphQL may return partial data alongside errors with HTTP 200.
+			_, _ = io.WriteString(w, `{"errors":[{"message":"payment query failed"}],"data":`+graphql+`}`)
+			return
+		}
 		if fail {
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = io.WriteString(w, `{"errors":[{"message":"rejected by test"}]}`)
@@ -361,47 +366,76 @@ func TestPancakeSiteQuote(t *testing.T) {
 
 func TestPancakeLocalPaymentChecks(t *testing.T) {
 	var row pancakePayment
-	require.NoError(t, common.UnmarshalJsonStr(`{"id":"pay","orderId":"ord","orderMerchantExternalId":"mc","currency":"USD","amount":"1.49","status":"succeeded","snapshotAmountDetails":{"currency":"USD","subtotal":"1.49","taxAmount":"0","total":"1.49","listTotal":"1.49"},"amountDetails":{"amount":"1.49","settlementCurrency":"CNY","settlementAmount":"10.28"}}`, &row))
+	require.NoError(t, common.UnmarshalJsonStr(`{
+		"id":"pay","orderId":"ord","orderMerchantExternalId":"mc","status":"succeeded","refundStatus":"none",
+		"amount":{"amount":"149","currency":"USD","display":"1.49"},
+		"snapshotAmountDetails":{"currency":"USD","subtotal":"1.49","taxAmount":"0","total":"1.49","listTotal":"1.49"},
+		"pspAmountDetails":{"amount":"1.49","currency":"USD","settlementCurrency":"CNY","settlementAmount":"10.28"}
+	}`, &row))
 	q := PancakeQuote{Price: "1.49", Currency: "USD"}
 	verify := func(rows ...pancakePayment) (*model.VerifiedPancakePayment, error) {
 		return verifyPancakePayment(q, "mc", "ord", "pay", rows)
 	}
 	paid, err := verify(row)
 	require.NoError(t, err)
+	assert.Equal(t, "1.49", paid.PaidAmount)
 	assert.Equal(t, "10.28", paid.SettlementAmount)
 	_, err = verify(row, row)
 	assert.Error(t, err)
-	bad := row
-	bad.AmountDetails.SettlementCurrency = "USD"
-	_, err = verify(bad)
-	assert.Error(t, err)
-	bad = row
-	bad.AmountDetails.RefundedAmount = "0.01"
-	_, err = verify(bad)
-	assert.Error(t, err)
-	bad = row
-	bad.Amount = "1.39"
-	_, err = verify(bad)
-	assert.Error(t, err)
-	row.AmountDetails.SettlementCurrency = ""
-	row.AmountDetails.SettlementAmount = ""
+	for _, tc := range []struct {
+		name   string
+		change func(*pancakePayment)
+	}{
+		{"wrong minor units", func(p *pancakePayment) { p.Amount.Amount = "148" }},
+		{"wrong display", func(p *pancakePayment) { p.Amount.Display = "1.39" }},
+		{"wrong currency", func(p *pancakePayment) { p.Amount.Currency = "CNY" }},
+		{"wrong PSP amount", func(p *pancakePayment) { p.PSPAmountDetails.Amount = "1.48" }},
+		{"wrong PSP currency", func(p *pancakePayment) { p.PSPAmountDetails.Currency = "CNY" }},
+		{"wrong settlement", func(p *pancakePayment) { p.PSPAmountDetails.SettlementCurrency = "USD" }},
+		{"inconsistent tax", func(p *pancakePayment) { p.SnapshotAmountDetails.TaxAmount = "0.01" }},
+		{"discount applied", func(p *pancakePayment) { p.SnapshotAmountDetails.DiscountAmount = "0.01" }},
+		{"refund unknown", func(p *pancakePayment) { p.RefundStatus = "" }},
+		{"partial refund", func(p *pancakePayment) { p.RefundStatus = "partial" }},
+		{"refunded", func(p *pancakePayment) { p.RefundStatus = "refunded" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := row
+			tc.change(&bad)
+			_, err := verify(bad)
+			assert.Error(t, err)
+		})
+	}
+	row.PSPAmountDetails.SettlementCurrency = ""
+	row.PSPAmountDetails.SettlementAmount = ""
 	_, err = verify(row)
 	require.NoError(t, err)
 }
 
-func TestPancakeReconcileSDK(t *testing.T) {
-	api := newFakePancakeAPI(t, `{"payments":[{"id":"pay","orderId":"ord","orderMerchantExternalId":"WAFFO_PANCAKE-MC-sdk","currency":"USD","amount":"1.59","refundStatus":"none","status":"succeeded","snapshotAmountDetails":{"currency":"USD","subtotal":"1.49","taxAmount":"0.10","total":"1.59","listTotal":"1.59"},"amountDetails":{"amount":"1.59","taxAmount":"0.10","settlementCurrency":"CNY","settlementAmount":"10.97"}}]}`)
+// pendingPancakeMC creates a pending top-up with a locked quote and a pre-existing gift balance.
+func pendingPancakeMC(t *testing.T, id, currency, price string) (PancakeQuote, *model.TopUp) {
+	t.Helper()
 	setupPancakeSaveDB(t)
 	oldLog := model.LOG_DB
 	model.LOG_DB = model.DB
 	t.Cleanup(func() { model.LOG_DB = oldLog })
 	require.NoError(t, model.DB.AutoMigrate(&model.User{}, &model.Log{}, &model.TopUp{}))
-	require.NoError(t, model.DB.Create(&model.User{Id: 42, Username: "sdk"}).Error)
-	q := PancakeQuote{ID: "sdk", User: 42, Store: testPancakeStoreID, Amount: 10, Quota: 751880, Price: "1.49", Currency: "USD"}
+	require.NoError(t, model.DB.Create(&model.User{Id: 42, Username: "buyer", Quota: 7, QuotaGift: 7}).Error)
+	q := PancakeQuote{ID: id, User: 42, Store: testPancakeStoreID, Amount: 10, Quota: 751880, Price: price, Currency: currency}
 	raw, err := common.Marshal(q)
 	require.NoError(t, err)
-	order := model.TopUp{TradeNo: model.PancakeMCTradePrefix + q.ID, UserId: q.User, Amount: q.Amount, Currency: q.Currency, Money: 1.49, PaymentProvider: model.PaymentProviderWaffoPancake, Status: common.TopUpStatusPending, CreditQuota: q.Quota, PricingSnapshot: string(raw)}
+	order := model.TopUp{TradeNo: model.PancakeMCTradePrefix + q.ID, UserId: q.User, Amount: q.Amount, Currency: q.Currency, Money: decimal.RequireFromString(price).InexactFloat64(), PaymentProvider: model.PaymentProviderWaffoPancake, Status: common.TopUpStatusPending, CreditQuota: q.Quota, PricingSnapshot: string(raw)}
 	require.NoError(t, order.Insert())
+	return q, &order
+}
+
+func TestPancakeReconcileSDK(t *testing.T) {
+	api := newFakePancakeAPI(t, `{"payments":[{
+		"id":"pay","orderId":"ord","orderMerchantExternalId":"WAFFO_PANCAKE-MC-sdk","status":"succeeded","refundStatus":"none",
+		"amount":{"amount":"159","currency":"USD","display":"1.59"},
+		"snapshotAmountDetails":{"currency":"USD","subtotal":"1.49","taxAmount":"0.10","total":"1.59","listTotal":"1.59"},
+		"pspAmountDetails":{"amount":"1.59","currency":"USD","settlementCurrency":"CNY","settlementAmount":"10.97"}
+	}]}`)
+	q, order := pendingPancakeMC(t, "sdk", "USD", "1.49")
 	event := &WaffoPancakeWebhookData{Mode: "test", StoreID: testPancakeStoreID, OrderID: "ord", PaymentID: "other", Currency: "USD", Amount: "1.59"}
 	require.Error(t, ReconcilePancakeTopUp(t.Context(), order.TradeNo, event))
 	event.PaymentID = "pay"
@@ -417,16 +451,62 @@ func TestPancakeReconcileSDK(t *testing.T) {
 	assert.Equal(t, "10.97", saved.SettlementAmount)
 	var user model.User
 	require.NoError(t, model.DB.First(&user, 42).Error)
-	assert.Equal(t, q.Quota, user.Quota)
+	assert.Equal(t, q.Quota, user.QuotaTopup)
 	require.Len(t, api.calls("/v1/graphql"), 3)
 	require.NoError(t, model.AttachRefundOffers(42, []*model.TopUp{saved}))
 	require.Equal(t, &model.RefundOffer{Mode: "self", Quota: q.Quota, Amount: "1.59"}, saved.RefundOffer, "refund the tax-inclusive payment in the order currency, not the local FX amount")
 }
 
+// Model the merchant response for an already paid CNY order. An administrator
+// may retry before a late webhook arrives, but only one credit may land.
+func TestPancakeReconcilePendingCNY(t *testing.T) {
+	api := newFakePancakeAPI(t, `{"payments":[{
+		"id":"PAY_test","orderId":"ORD_test","orderMerchantExternalId":"WAFFO_PANCAKE-MC-cny",
+		"status":"succeeded","refundStatus":"none",
+		"amount":{"amount":"1000","currency":"CNY","display":"10.00"},
+		"snapshotAmountDetails":{"currency":"CNY","subtotal":"10.00","listTotal":"10.00","discountAmount":"0.00","taxAmount":"0.00","total":"10.00"},
+		"pspAmountDetails":{"amount":"10.00","currency":"CNY","settlementCurrency":"CNY","settlementAmount":"10.00"}
+	}]}`)
+	q, order := pendingPancakeMC(t, "cny", "CNY", "10.00")
+	api.mu.Lock()
+	api.failPaths["/v1/graphql"] = true
+	api.mu.Unlock()
+	require.Error(t, ReconcilePancakeTopUp(t.Context(), order.TradeNo, nil))
+	require.Equal(t, common.TopUpStatusPending, model.GetTopUpByTradeNo(order.TradeNo).Status)
+	api.mu.Lock()
+	delete(api.failPaths, "/v1/graphql")
+	api.mu.Unlock()
+	require.NoError(t, ReconcilePancakeTopUp(t.Context(), order.TradeNo, nil))
+	event := &WaffoPancakeWebhookData{Mode: "prod", StoreID: q.Store, OrderID: "ORD_test", PaymentID: "PAY_test", Currency: q.Currency, Amount: q.Price}
+	require.NoError(t, ReconcilePancakeTopUp(t.Context(), order.TradeNo, event))
+	saved := model.GetTopUpByTradeNo(order.TradeNo)
+	require.NotNil(t, saved)
+	assert.Equal(t, common.TopUpStatusSuccess, saved.Status)
+	assert.Equal(t, q.Price, saved.PaidAmount)
+	assert.Equal(t, event.PaymentID, saved.ProviderPaymentID)
+	assert.Equal(t, event.OrderID, saved.ProviderOrderID)
+	assert.Equal(t, q.Price, saved.SettlementAmount)
+	var user model.User
+	require.NoError(t, model.DB.First(&user, q.User).Error)
+	assert.Equal(t, q.Quota+7, user.Quota)
+	assert.Equal(t, q.Quota, user.QuotaTopup)
+	var logs int64
+	require.NoError(t, model.LOG_DB.Model(&model.Log{}).Where("user_id = ? AND type = ?", q.User, model.LogTypeTopup).Count(&logs).Error)
+	assert.Equal(t, int64(1), logs)
+	require.Len(t, api.calls("/v1/graphql"), 2)
+	require.NoError(t, model.AttachRefundOffers(q.User, []*model.TopUp{saved}))
+	assert.Equal(t, &model.RefundOffer{Mode: "self", Quota: q.Quota, Amount: q.Price}, saved.RefundOffer)
+}
+
 // Start from a real payment and a partial debit. Only the provider is simulated.
 func pendingPancakeRefund(t *testing.T) (*fakePancakeAPI, *model.TopUp, WaffoPancakeWebhookEvent) {
 	t.Helper()
-	api := newFakePancakeAPI(t, `{"payments":[{"id":"PAY_one","orderId":"ORD_one","orderMerchantExternalId":"trade","status":"succeeded","currency":"USD","amount":"10.00","refundStatus":"none","snapshotAmountDetails":{"subtotal":"9.00","listTotal":"10.00","taxAmount":"1.00","currency":"USD","total":"10.00"},"amountDetails":{"amount":"10.00","refundedAmount":"0.00"}}]}`)
+	api := newFakePancakeAPI(t, `{"payments":[{
+		"id":"PAY_one","orderId":"ORD_one","orderMerchantExternalId":"trade","status":"succeeded","refundStatus":"none",
+		"amount":{"amount":"1000","currency":"USD","display":"10.00"},
+		"snapshotAmountDetails":{"subtotal":"9.00","listTotal":"10.00","taxAmount":"1.00","currency":"USD","total":"10.00"},
+		"pspAmountDetails":{"amount":"10.00","currency":"USD"}
+	}]}`)
 	setupPancakeSaveDB(t)
 	oldDB, unit := model.LOG_DB, common.QuotaPerUnit
 	model.LOG_DB, common.QuotaPerUnit = model.DB, 100
