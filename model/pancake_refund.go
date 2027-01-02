@@ -39,16 +39,21 @@ type PancakeRefund struct {
 }
 
 type RefundOffer struct {
-	Mode   string `json:"mode"`
-	Quota  int    `json:"quota,omitempty"`
-	Amount string `json:"amount,omitempty"`
+	Mode              string `json:"mode"`
+	Quota             int    `json:"quota,omitempty"`
+	Amount            string `json:"amount,omitempty"`
+	PreviousReference string `json:"previous_reference,omitempty"`
+}
+
+func (o *TopUp) canStartPancakeRefund() bool {
+	return o.Status == common.TopUpStatusSuccess && o.PaymentProvider == PaymentProviderWaffoPancake && o.Amount > 0 &&
+		(o.Refund.State == "" || o.Refund.State == RefundFailed)
 }
 
 // Use the original tax-inclusive payment in its original currency. Round down
 // to whole minor units and leave sub-minor-unit credit in the user's wallet.
 func (o *TopUp) refundOffer(now int64, b BalanceBuckets) *RefundOffer {
-	if o.Status != common.TopUpStatusSuccess || o.PaymentProvider != PaymentProviderWaffoPancake || o.Amount <= 0 ||
-		(o.Refund.State != "" && o.Refund.State != RefundFailed) {
+	if !o.canStartPancakeRefund() {
 		return nil
 	}
 	age := now - o.CompleteTime
@@ -100,32 +105,82 @@ func (o *TopUp) refundOffer(now int64, b BalanceBuckets) *RefundOffer {
 	return offer
 }
 
-// AttachRefundOffers reads only the current user's wallet, including on the
-// admin history page. Listing another user's orders never grants refund rights.
+// AttachRefundOffers limits ordinary history and token-based reads to the viewer's own wallet.
 func AttachRefundOffers(userID int, orders []*TopUp) error {
-	var wallet *BalanceBuckets
+	return attachRefundOffers(userID, orders, false)
+}
+
+// AttachAdminRefundOffers only exposes executable quotes for other wallets.
+// An administrator's own purchases keep the customer rules.
+func AttachAdminRefundOffers(adminID int, orders []*TopUp) error {
+	if adminID <= 0 {
+		return ErrRefundChanged
+	}
+	return attachRefundOffers(adminID, orders, true)
+}
+
+// Load the wallets for a page in one read. Skip closed orders and avoid
+// loading old wallets whose per-order allocations have already expired.
+func attachRefundOffers(viewerID int, orders []*TopUp, admin bool) error {
 	now := common.GetTimestamp()
+	byOwner := make(map[int][]*TopUp)
+	var ids []int
 	for _, o := range orders {
-		if o.UserId != userID || o.PaymentProvider != PaymentProviderWaffoPancake || o.Status != common.TopUpStatusSuccess {
+		o.RefundOffer = nil
+		if o.UserId <= 0 || (!admin && o.UserId != viewerID) || !o.canStartPancakeRefund() {
 			continue
 		}
-		if wallet == nil {
-			var user User
-			if err := DB.Select(balanceBucketColumns).First(&user, userID).Error; err != nil {
-				return err
+		if now-o.CompleteTime > pancakeReviewSeconds {
+			if o.UserId == viewerID {
+				o.RefundOffer = &RefundOffer{Mode: "expired"}
 			}
-			b := user.BalanceBuckets()
-			funds, err := user.topupFunds(now)
-			if err != nil {
-				return err
-			}
-			b.funds = funds
-			b = b.normalize(user.Quota)
-			wallet = &b
+			continue
 		}
-		o.RefundOffer = o.refundOffer(now, *wallet)
+		if _, ok := byOwner[o.UserId]; !ok {
+			ids = append(ids, o.UserId)
+		}
+		byOwner[o.UserId] = append(byOwner[o.UserId], o)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	var users []User
+	if err := DB.Select(append([]string{"id"}, balanceBucketColumns...)).Where("id IN ?", ids).Find(&users).Error; err != nil {
+		return err
+	}
+	for i := range users {
+		user := &users[i]
+		funds, err := user.topupFunds(now)
+		if err != nil {
+			if user.Id == viewerID {
+				return err
+			}
+			// One invalid allocation must not hide unrelated users' orders.
+			continue
+		}
+		b := user.BalanceBuckets()
+		b.funds = funds
+		b = b.normalize(user.Quota)
+		for _, o := range byOwner[user.Id] {
+			o.RefundOffer = o.refundOfferFor(now, b, admin && user.Id != viewerID)
+		}
 	}
 	return nil
+}
+
+// The last failed reference binds a retry to the attempt the operator saw.
+// An old confirmation cannot start another refund just after a fast failure.
+func (o *TopUp) refundOfferFor(now int64, b BalanceBuckets, admin bool) *RefundOffer {
+	offer := o.refundOffer(now, b)
+	if !admin {
+		return offer
+	}
+	if offer == nil || (offer.Mode != "self" && offer.Mode != RefundReview) {
+		return nil
+	}
+	offer.Mode = "admin"
+	offer.PreviousReference = o.Refund.Reference
+	return offer
 }
 
 // Load the order before the wallet, matching the lock order used on payment.
@@ -179,18 +234,36 @@ func mutatePancakeRefund(trade string, owner int, fn func(*TopUp, *BalanceBucket
 // The client echoes the displayed quote only as an optimistic concurrency
 // check. All amounts, eligibility and authorization are derived under lock.
 func RequestPancakeRefund(userID int, trade, reason string, expected RefundOffer) (*TopUp, error) {
+	return requestPancakeRefund(userID, 0, trade, reason, expected)
+}
+
+// IssuePancakeRefund lets staff initiate a refund on another wallet. The
+// controller resolves the owner from the order and the transaction checks it again.
+func IssuePancakeRefund(adminID int, order *TopUp, reason string, expected RefundOffer) (*TopUp, error) {
+	if adminID <= 0 || order == nil || adminID == order.UserId {
+		return nil, ErrRefundChanged
+	}
+	return requestPancakeRefund(order.UserId, adminID, order.TradeNo, reason, expected)
+}
+
+// Only the administrator endpoint supplies adminID. The offer is a confirmation,
+// never the authority to bypass review or to choose how much credit to hold.
+func requestPancakeRefund(userID, adminID int, trade, reason string, expected RefundOffer) (*TopUp, error) {
 	reason = strings.TrimSpace(reason)
-	if utf8.RuneCountInString(reason) > 500 || (expected.Mode == RefundReview && reason == "") {
+	if utf8.RuneCountInString(reason) > 500 || (reason == "" && (adminID > 0 || expected.Mode == RefundReview)) {
 		return nil, common.NewMessage("Enter a reason of up to 500 characters.")
 	}
 	return mutatePancakeRefund(trade, userID, func(o *TopUp, b *BalanceBuckets) error {
 		now := common.GetTimestamp()
-		offer := o.refundOffer(now, *b)
-		if offer == nil || *offer != expected || offer.Quota <= 0 || (offer.Mode != "self" && offer.Mode != RefundReview) {
+		offer := o.refundOfferFor(now, *b, adminID > 0)
+		if offer == nil || *offer != expected || offer.Quota <= 0 {
 			return ErrRefundChanged
 		}
 		o.Refund = PancakeRefund{State: RefundReview, Reference: common.GetUUID(), Quota: offer.Quota, Amount: offer.Amount, Reason: reason, RequestedAt: now}
-		if offer.Mode == "self" {
+		if adminID > 0 {
+			o.Refund.Reviewer, o.Refund.ReviewedAt = adminID, now
+		}
+		if adminID > 0 || offer.Mode == "self" {
 			o.Refund.State = RefundProcessing
 			o.Refund.SubmittedAt = now
 		}

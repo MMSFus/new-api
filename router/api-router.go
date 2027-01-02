@@ -159,6 +159,7 @@ func SetApiRouter(router *gin.Engine) {
 				adminRoute.GET("/", controller.GetAllUsers)
 				adminRoute.GET("/topup", controller.GetAllTopUps)
 				adminRoute.POST("/topup/complete", controller.AdminCompleteTopUp)
+				adminRoute.POST("/topup/refund/issue", middleware.CriticalRateLimit(), controller.IssuePancakeRefund)
 				adminRoute.POST("/topup/refund/review", middleware.CriticalRateLimit(), controller.ReviewPancakeRefund)
 				adminRoute.POST("/topup/refund/sync", middleware.CriticalRateLimit(), controller.SyncPancakeRefund)
 				adminRoute.GET("/search", controller.SearchUsers)

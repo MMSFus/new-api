@@ -22,6 +22,7 @@ var auditContentTemplates = map[string]string{
 	"user.update":                     "Updated user ${username} (ID: ${id})",
 	"user.delete":                     "Deleted user ${username} (ID: ${id})",
 	"user.account_delete":             "Account deletion",
+	"user.topup_refund_issue":         "Initiated a refund of ${amount} ${currency} for order #${order_id} (user ${target_user_id})",
 	"user.manage":                     "Performed ${action} on user ${username} (ID: ${id})",
 	"user.quota_add":                  "Increased user quota by ${quota}",
 	"user.quota_subtract":             "Decreased user quota by ${quota}",

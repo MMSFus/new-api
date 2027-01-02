@@ -616,7 +616,11 @@ func GetAllTopUps(c *gin.Context) {
 		return
 	}
 
-	if err := model.AttachRefundOffers(c.GetInt("id"), topups); err != nil {
+	attachOffers := model.AttachRefundOffers
+	if canIssuePancakeRefund(c) {
+		attachOffers = model.AttachAdminRefundOffers
+	}
+	if err := attachOffers(c.GetInt("id"), topups); err != nil {
 		common.ApiError(c, err)
 		return
 	}

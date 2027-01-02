@@ -56,8 +56,14 @@ export function PancakeRefundPanel(props: RefundPanelProps) {
   const offer = record.refund_offer
   const state = refund?.state
   const review = offer?.mode === 'review'
-  const eligible = offer?.mode === 'self' || review
-  const inputRequired = action === 'reject' || (action === 'request' && review)
+  const canIssue = props.canReview && offer?.mode === 'admin'
+  const eligible =
+    (!state || state === 'failed') &&
+    (canIssue || (!props.canReview && (offer?.mode === 'self' || review)))
+  const inputRequired =
+    action === 'issue' ||
+    action === 'reject' ||
+    (action === 'request' && review)
   const showSupport =
     offer?.mode === 'expired' ||
     offer?.mode === 'support' ||
@@ -73,6 +79,7 @@ export function PancakeRefundPanel(props: RefundPanelProps) {
   }
   const labels = {
     request: review ? t('Request refund') : t('Refund unused credit'),
+    issue: t('Refund user'),
     approve: t('Approve refund'),
     reject: t('Reject refund'),
     sync: t('Check refund status'),
@@ -169,23 +176,25 @@ export function PancakeRefundPanel(props: RefundPanelProps) {
         <div className='flex flex-wrap items-center justify-between gap-2'>
           <div className='min-w-0 space-y-1'>
             <p className='font-medium'>{detail}</p>
-            <p className='text-muted-foreground text-xs'>
-              {review
-                ? t(
-                    'After 72 hours, you can request a review up to 14 days after payment.'
-                  )
-                : t(
-                    'Self-service refunds are available for 72 hours after payment.'
-                  )}
-            </p>
+            {!canIssue && (
+              <p className='text-muted-foreground text-xs'>
+                {review
+                  ? t(
+                      'After 72 hours, you can request a review up to 14 days after payment.'
+                    )
+                  : t(
+                      'Self-service refunds are available for 72 hours after payment.'
+                    )}
+              </p>
+            )}
           </div>
           <Button
             size='sm'
             variant='outline'
-            onClick={() => setAction('request')}
+            onClick={() => setAction(canIssue ? 'issue' : 'request')}
             disabled={busy}
           >
-            {labels.request}
+            {canIssue ? labels.issue : labels.request}
           </Button>
         </div>
       )}
@@ -254,6 +263,11 @@ export function PancakeRefundPanel(props: RefundPanelProps) {
           title={labels[action]}
           desc={
             <div className='space-y-2'>
+              {action === 'issue' && (
+                <p className='font-medium'>
+                  {t('User ID')} · {record.user_id}
+                </p>
+              )}
               <p className='font-mono text-xs wrap-anywhere'>
                 {record.trade_no}
               </p>
@@ -272,7 +286,14 @@ export function PancakeRefundPanel(props: RefundPanelProps) {
                   )}
                 </p>
               )}
-              {action === 'request' && (
+              {action === 'issue' && (
+                <p>
+                  {t(
+                    'This refund goes directly to the original payment method. The user will see your reason.'
+                  )}
+                </p>
+              )}
+              {(action === 'request' || action === 'issue') && (
                 <p>
                   {t(
                     'This credit will be held until the refund is resolved. Rejected or failed requests release the credit.'

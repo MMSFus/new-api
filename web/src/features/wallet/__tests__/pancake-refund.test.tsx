@@ -159,6 +159,73 @@ it('requires a non-blank reason for the review window and sends the trimmed inpu
   })
 })
 
+it('confirms the recipient and unused amount before issuing a direct refund', async () => {
+  const offer = {
+    ...quote,
+    mode: 'admin',
+    previous_reference: 'failed-1',
+  } as const
+  const { user, get, post, refresh } = history(
+    [
+      {
+        ...order,
+        refund_offer: offer,
+        refund: { state: 'failed', reference: 'failed-1' },
+      },
+    ],
+    { admin: true }
+  )
+  const name = 'Refund user'
+  await user.click(await screen.findByRole('button', { name }))
+  const dialog = within(await screen.findByRole('alertdialog'))
+  expect(dialog.getByText(/User ID · 42/)).toBeVisible()
+  expect(dialog.getByText(order.trade_no)).toBeVisible()
+  expect(dialog.getByText(/7\.50/)).toBeVisible()
+  expect(dialog.getByText(/user will see your reason/)).toBeVisible()
+  const reason = dialog.getByRole('textbox', { name: 'Refund reason' })
+  const confirm = dialog.getByRole('button', { name })
+  await user.type(reason, '   ')
+  expect(confirm).toBeDisabled()
+  await user.type(reason, 'Duplicate purchase ')
+  expect(post).not.toHaveBeenCalled()
+  get.mockResolvedValueOnce({
+    data: {
+      success: true,
+      data: {
+        items: [{ ...order, refund: { ...pending, state: 'processing' } }],
+        total: 1,
+      },
+    },
+  })
+  await user.click(confirm)
+  expect(await screen.findByText('Refund processing')).toBeVisible()
+  expect(post).toHaveBeenCalledOnce()
+  expect(post).toHaveBeenCalledWith('/api/user/topup/refund/issue', {
+    trade_no: order.trade_no,
+    offer,
+    reason: 'Duplicate purchase',
+  })
+  expect(refresh).toHaveBeenCalledOnce()
+  expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+})
+
+it.each([
+  { admin: false, owner: 42 },
+  { admin: true, owner: 7 },
+])(
+  'never offers the admin action on the current wallet (admin=$admin)',
+  async ({ admin, owner }) => {
+    history(
+      [{ ...order, user_id: owner, refund_offer: { ...quote, mode: 'admin' } }],
+      { admin }
+    )
+    expect(await screen.findByText(order.trade_no)).toBeVisible()
+    expect(
+      screen.queryByRole('button', { name: 'Refund user' })
+    ).not.toBeInTheDocument()
+  }
+)
+
 it('filters the admin queue and requires a rejection reason before releasing the hold', async () => {
   const { user, post, get } = history([{ ...order, refund: pending }], {
     admin: true,

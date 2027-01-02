@@ -249,8 +249,12 @@ export async function updatePancakeRefund(
   reason: string
 ): Promise<ApiResponse<TopupRefund>> {
   const trade_no = record.trade_no
-  if (action === 'request') {
-    const response = await api.post('/api/user/waffo-pancake/refund', {
+  if (action === 'request' || action === 'issue') {
+    const path =
+      action === 'issue'
+        ? '/api/user/topup/refund/issue'
+        : '/api/user/waffo-pancake/refund'
+    const response = await api.post(path, {
       trade_no,
       offer: record.refund_offer,
       reason,

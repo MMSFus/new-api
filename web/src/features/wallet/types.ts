@@ -282,9 +282,10 @@ export interface BalanceBuckets {
 export type TopupStatus = 'success' | 'pending' | 'expired'
 
 export interface RefundOffer {
-  mode: 'self' | 'review' | 'empty' | 'small' | 'expired' | 'support'
+  mode: 'self' | 'review' | 'admin' | 'empty' | 'small' | 'expired' | 'support'
   amount?: string
   quota?: number
+  previous_reference?: string
 }
 
 export interface TopupRefund {
@@ -297,7 +298,7 @@ export interface TopupRefund {
   requested_at?: number
 }
 
-export type RefundAction = 'request' | 'approve' | 'reject' | 'sync'
+export type RefundAction = 'request' | 'issue' | 'approve' | 'reject' | 'sync'
 
 /**
  * Topup billing record
