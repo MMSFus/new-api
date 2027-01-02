@@ -1,5 +1,15 @@
 {
   "translation": {
+    "Welcome to {{name}}": "Welcome to {{name}}",
+    "Account access": "Account access",
+    "Sign in with {{name}}": "Sign in with {{name}}",
+    "Create a {{name}} account": "Create a {{name}} account",
+    "Existing {{name}} account": "Existing {{name}} account",
+    "Other sign-in methods": "Other sign-in methods",
+    "Back to sign-in options": "Back to sign-in options",
+    "New users sign up with a {{name}} account.": "New users sign up with a {{name}} account.",
+    "Sign in with your existing account, then link {{name}} under Security & Access → Account Bindings (OIDC).": "Sign in with your existing account, then link {{name}} under Security & Access → Account Bindings (OIDC).",
+    "Already have a {{name}} account?": "Already have a {{name}} account?",
     "360": "360",
     "1000": "1000",
     "10000": "10000",

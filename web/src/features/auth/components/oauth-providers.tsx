@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { ArrowRight, Fingerprint, Loader2 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -30,14 +31,9 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
-import { useEmbeddedOAuthCompletion } from '../hooks/use-embedded-oauth-completion'
 import { useOAuthLogin } from '../hooks/use-oauth-login'
-import {
-  getEmbeddedAuthorizationProvider,
-  isEmbeddedAuthorizationConfigured,
-} from '../lib/oauth-iframe'
+import { getOIDCAccountName, parseAuthorizationUrl } from '../lib/oauth'
 import type { SystemStatus } from '../types'
-import { EmbeddedAuthorization } from './embedded-authorization'
 
 type OAuthProvidersProps = {
   status: SystemStatus | null
@@ -46,8 +42,8 @@ type OAuthProvidersProps = {
   onWeChatLogin?: () => void
   isWeChatLoading?: boolean
   redirectTo?: string
-  /** The legal terms are still outstanding, so no authorization may start. */
-  consentPending?: boolean
+  requireConsent?: () => boolean
+  registration?: boolean
 }
 
 type ProviderButton = {
@@ -65,9 +61,9 @@ export function OAuthProviders({
   onWeChatLogin,
   isWeChatLoading = false,
   redirectTo,
-  consentPending = false,
+  requireConsent,
+  registration = false,
 }: OAuthProvidersProps) {
-  const completeEmbeddedLogin = useEmbeddedOAuthCompletion()
   const { t } = useTranslation()
   const {
     isLoading,
@@ -82,8 +78,14 @@ export function OAuthProviders({
   } = useOAuthLogin(status, redirectTo)
 
   const providerButtons: ProviderButton[] = []
-  const embeddedProvider = getEmbeddedAuthorizationProvider(status)
-  const embedProvider = embeddedProvider !== null
+  const oidc = status?.oidc_enabled
+  const oidcOnly = registration && oidc
+  const displayName = status?.oidc_display_name?.trim() || 'OIDC'
+  const name = getOIDCAccountName(status)
+  const endpoint = status?.oidc_authorization_endpoint ?? ''
+  const configured = Boolean(
+    status?.oidc_client_id?.trim() && parseAuthorizationUrl(endpoint)
+  )
 
   if (status?.wechat_login && onWeChatLogin) {
     providerButtons.push({
@@ -114,17 +116,6 @@ export function OAuthProviders({
     })
   }
 
-  if (status?.oidc_enabled && !embedProvider) {
-    const oidcDisplayName = status.oidc_display_name?.trim() || 'OIDC'
-    providerButtons.push({
-      key: 'oidc',
-      label: t('Continue with {{name}}', {
-        name: oidcDisplayName,
-      }),
-      onClick: handleOIDCLogin,
-    })
-  }
-
   if (status?.linuxdo_oauth) {
     providerButtons.push({
       key: 'linuxdo',
@@ -147,7 +138,6 @@ export function OAuthProviders({
   const customProviders = status?.custom_oauth_providers
   if (customProviders && customProviders.length > 0) {
     for (const provider of customProviders) {
-      if (embedProvider) continue
       providerButtons.push({
         key: `custom-${provider.slug}`,
         label: t('Continue with {{name}}', { name: provider.name }),
@@ -156,78 +146,56 @@ export function OAuthProviders({
     }
   }
 
-  // Top-level redirect for the embedded provider: the fallback that always works.
-  const openEmbeddedInWindow = () => {
-    if (embeddedProvider?.slug === 'oidc') return handleOIDCLogin()
-    const custom = status?.custom_oauth_providers?.find(
-      (provider) => provider.slug === embeddedProvider?.slug
-    )
-    if (custom) return handleCustomOAuthLogin(custom)
-    return undefined
-  }
-
-  let embedded: ReactNode = null
-  if (embeddedProvider) {
-    const configured = isEmbeddedAuthorizationConfigured(embeddedProvider)
-    embedded = configured ? (
-      <EmbeddedAuthorization
-        provider={embeddedProvider}
-        consentGranted={!consentPending}
-        disabled={disabled}
-        redirectTo={redirectTo}
-        onComplete={completeEmbeddedLogin}
-        onContinueInWindow={openEmbeddedInWindow}
-      />
-    ) : (
-      <Alert variant='destructive'>
-        <AlertTitle>{t('OAuth failed')}</AlertTitle>
-        <AlertDescription>
-          {t(
-            '{{provider}} is not fully configured. Please contact the administrator.',
-            { provider: embeddedProvider.label }
-          )}
-        </AlertDescription>
-      </Alert>
-    )
-  }
-
-  if (providerButtons.length === 0 && !embedded) return null
+  if (!oidc && !providerButtons.length) return null
 
   return (
-    <div className={cn('space-y-3', className)}>
-      {embedded}
-      {providerButtons.length > 0 && (
-        <>
-          <div className='relative'>
-            <div className='absolute inset-0 flex items-center'>
-              <span className='w-full border-t' />
-            </div>
-            <div className='relative flex justify-center text-xs uppercase'>
-              <span className='bg-background text-muted-foreground px-2'>
-                {t('Or continue with')}
-              </span>
-            </div>
-          </div>
-
-          <div className='flex flex-col gap-2'>
-            {providerButtons.map(
-              ({ key, label, onClick, icon, disabled: extraDisabled }) => (
-                <Button
-                  key={key}
-                  variant='outline'
-                  type='button'
-                  disabled={disabled || isLoading || extraDisabled}
-                  onClick={onClick}
-                  className='h-11 w-full justify-center gap-2 rounded-lg'
-                >
-                  {icon}
-                  {label}
-                </Button>
-              )
-            )}
-          </div>
-        </>
-      )}
+    <div className={cn('grid min-w-0 gap-3', className)}>
+      {oidc &&
+        (configured ? (
+          <Button
+            className='h-auto min-h-12 w-full gap-2 rounded-xl py-2 text-[0.95rem] [overflow-wrap:anywhere] whitespace-normal'
+            disabled={disabled || isLoading}
+            type='button'
+            onClick={() => {
+              if (requireConsent && !requireConsent()) return
+              void handleOIDCLogin(registration ? 'signup' : undefined)
+            }}
+          >
+            {isLoading ? <Loader2 className='animate-spin' /> : <Fingerprint />}
+            {registration
+              ? t('Create a {{name}} account', { name })
+              : t('Sign in with {{name}}', { name })}
+            <ArrowRight />
+          </Button>
+        ) : (
+          <Alert variant='destructive'>
+            <AlertTitle>{t('OAuth failed')}</AlertTitle>
+            <AlertDescription>
+              {t(
+                '{{provider}} is not fully configured. Please contact the administrator.',
+                { provider: displayName }
+              )}
+            </AlertDescription>
+          </Alert>
+        ))}
+      {!oidcOnly &&
+        providerButtons.map(
+          ({ key, label, onClick, icon, disabled: extraDisabled }) => (
+            <Button
+              key={key}
+              variant='outline'
+              type='button'
+              disabled={disabled || isLoading || extraDisabled}
+              onClick={() => {
+                if (!requireConsent || requireConsent()) onClick()
+              }}
+              className='h-auto min-h-11 w-full justify-center gap-2 rounded-lg py-2 [overflow-wrap:anywhere] whitespace-normal'
+            >
+              {icon}
+              {label}
+            </Button>
+          )
+        )}
     </div>
   )
 }

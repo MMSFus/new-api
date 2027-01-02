@@ -16,50 +16,40 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Link, useSearch } from '@tanstack/react-router'
+import { useSearch } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { useStatus } from '@/hooks/use-status'
 
 import { AuthLayout } from '../auth-layout'
-import { TermsFooter } from '../components/terms-footer'
+import { getOIDCAccountName } from '../lib/oauth'
+import { isRegistrationOpen } from '../lib/registration'
 import { UserAuthForm } from './components/user-auth-form'
 
 export function SignIn() {
   const { t } = useTranslation()
-  const { redirect } = useSearch({ from: '/(auth)/sign-in' })
+  const { redirect, notice } = useSearch({ from: '/(auth)/sign-in' })
   const { status } = useStatus()
 
   return (
-    <AuthLayout>
-      <div className='w-full space-y-8'>
-        <div className='space-y-2'>
-          <h2 className='text-center text-2xl font-semibold tracking-tight sm:text-left'>
-            {t('Sign in')}
-          </h2>
-          {!status?.self_use_mode_enabled &&
-            status?.register_enabled !== false && (
-              <p className='text-muted-foreground text-left text-sm sm:text-base'>
-                {t("Don't have an account?")}{' '}
-                <Link
-                  to='/sign-up'
-                  className='hover:text-primary font-medium underline underline-offset-4'
-                >
-                  {t('Sign up')}
-                </Link>
-                .
-              </p>
+    <AuthLayout
+      entry='sign-in'
+      allowRegistration={isRegistrationOpen(status)}
+      redirectTo={redirect}
+    >
+      {notice === 'email-in-use' && status?.oidc_enabled && (
+        <Alert>
+          <AlertTitle>{t('Email address is already in use')}</AlertTitle>
+          <AlertDescription>
+            {t(
+              'Sign in with your existing account, then link {{name}} under Security & Access → Account Bindings (OIDC).',
+              { name: getOIDCAccountName(status) }
             )}
-        </div>
-
-        <UserAuthForm redirectTo={redirect} />
-
-        <TermsFooter
-          variant='sign-in'
-          status={status}
-          className='text-center'
-        />
-      </div>
+          </AlertDescription>
+        </Alert>
+      )}
+      <UserAuthForm redirectTo={redirect} />
     </AuthLayout>
   )
 }

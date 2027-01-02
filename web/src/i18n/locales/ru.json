@@ -1,5 +1,15 @@
 {
   "translation": {
+    "Welcome to {{name}}": "Добро пожаловать в {{name}}",
+    "Account access": "Вход и регистрация",
+    "Sign in with {{name}}": "Войти через {{name}}",
+    "Create a {{name}} account": "Создать аккаунт {{name}}",
+    "Existing {{name}} account": "Существующий аккаунт {{name}}",
+    "Other sign-in methods": "Другие способы входа",
+    "Back to sign-in options": "К способам входа",
+    "New users sign up with a {{name}} account.": "Для регистрации нужен аккаунт {{name}}.",
+    "Sign in with your existing account, then link {{name}} under Security & Access → Account Bindings (OIDC).": "Войдите в существующий аккаунт и привяжите {{name}} в разделе «Безопасность и доступ → Привязки аккаунта» (OIDC).",
+    "Already have a {{name}} account?": "Уже есть аккаунт {{name}}?",
     "360": "360",
     "1000": "1000",
     "10000": "10000",

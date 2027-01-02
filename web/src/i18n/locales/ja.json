@@ -1,5 +1,15 @@
 {
   "translation": {
+    "Welcome to {{name}}": "{{name}} へようこそ",
+    "Account access": "ログインと新規登録",
+    "Sign in with {{name}}": "{{name}} でログイン",
+    "Create a {{name}} account": "{{name}} アカウントを作成",
+    "Existing {{name}} account": "既存の {{name}} アカウントでログイン",
+    "Other sign-in methods": "その他のログイン方法",
+    "Back to sign-in options": "ログイン方法に戻る",
+    "New users sign up with a {{name}} account.": "新規登録には {{name}} アカウントを使用します。",
+    "Sign in with your existing account, then link {{name}} under Security & Access → Account Bindings (OIDC).": "既存のアカウントでログインし、「セキュリティとアクセス → アカウントバインディング」で OIDC を選択して {{name}} と連携してください。",
+    "Already have a {{name}} account?": "すでに {{name}} アカウントをお持ちですか？",
     "360": "360",
     "1000": "1000",
     "10000": "10000",

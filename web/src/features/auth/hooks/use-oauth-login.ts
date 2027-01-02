@@ -31,6 +31,7 @@ import {
   buildGitHubOAuthUrl,
   buildDiscordOAuthUrl,
   buildLinuxDOOAuthUrl,
+  parseAuthorizationUrl,
 } from '../lib/oauth'
 import { rememberOAuthLoginRedirect } from '../lib/oauth-callback-mode'
 import type { EmbeddedOAuthProvider } from '../lib/oauth-iframe'
@@ -75,13 +76,14 @@ export function getBuiltInOIDCProvider(
 export async function prepareProviderAuthorization(
   provider: EmbeddedOAuthProvider,
   redirectTo?: string,
-  options: { embedded?: boolean } = {}
+  options: { embedded?: boolean; screen?: 'signup' } = {}
 ): Promise<{ state: string; url: string }> {
+  const url = parseAuthorizationUrl(provider.authorizationEndpoint)
+  if (!url) throw new AuthOperationError('Failed to initialize OAuth')
   await resetOAuthSession()
   const state = await createOAuthFlow(provider.slug, 'login')
   rememberOAuthLoginRedirect(state, redirectTo)
 
-  const url = new URL(provider.authorizationEndpoint)
   url.searchParams.set('client_id', provider.clientId)
   url.searchParams.set(
     'redirect_uri',
@@ -91,6 +93,9 @@ export async function prepareProviderAuthorization(
   url.searchParams.set('scope', provider.scopes ?? 'openid profile email')
   url.searchParams.set('state', state)
   if (options.embedded) url.searchParams.set('embed', '1')
+  else url.searchParams.delete('embed')
+  if (options.screen === 'signup') url.searchParams.set('screen_hint', 'signup')
+  else if (provider.slug === 'oidc') url.searchParams.delete('screen_hint')
   return { state, url: url.toString() }
 }
 
@@ -108,14 +113,12 @@ export function useOAuthLogin(
   const githubTimeoutRef = useRef<NodeJS.Timeout | null>(null)
 
   useEffect(() => {
-    setGithubButtonText(t('Continue with GitHub'))
-
     return () => {
       if (githubTimeoutRef.current) {
         clearTimeout(githubTimeoutRef.current)
       }
     }
-  }, [t])
+  }, [])
 
   const handleGitHubLogin = async () => {
     if (!status?.github_client_id) return
@@ -152,7 +155,7 @@ export function useOAuthLogin(
         clearTimeout(githubTimeoutRef.current)
       }
       setIsLoading(false)
-      setGithubButtonText(t('Continue with GitHub'))
+      setGithubButtonText('')
       setGithubButtonDisabled(false)
     }
   }
@@ -177,13 +180,15 @@ export function useOAuthLogin(
     }
   }
 
-  const handleOIDCLogin = async () => {
+  const handleOIDCLogin = async (screen?: 'signup') => {
     const provider = getBuiltInOIDCProvider(status)
     if (!provider) return
 
     setIsLoading(true)
     try {
-      const { url } = await prepareProviderAuthorization(provider, redirectTo)
+      const { url } = await prepareProviderAuthorization(provider, redirectTo, {
+        screen,
+      })
       window.open(url, '_self')
     } catch (error) {
       handleServerError(

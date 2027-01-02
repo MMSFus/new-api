@@ -2,6 +2,16 @@
 
 面板鉴权采用短期 Access Token、HttpOnly Refresh Cookie 与服务端登录会话控制面的组合。面板请求不再依赖 Gin session，也不再要求 `New-Api-User` 请求头。
 
+## 登录与注册入口
+
+`/sign-in` 与 `/sign-up` 使用单栏切换，切换时保留站内返回目标。启用内置 OIDC 后，登录页优先显示账号中心，原账号密码登录按需展开，通行密钥按站点配置显示。注册页只提供 OIDC 入口。未启用 OIDC 时，继续使用原有的注册方式配置。
+
+汇点使用 Moments 时，先更新账号中心，再更新汇点。服务端开启 `RegisterEnabled`、`PasswordLoginEnabled` 和内置 OIDC，关闭 `PasswordRegisterEnabled`。如果只允许 Moments 创建新账号，还需关闭其他可创建用户的第三方入口。隐藏注册按钮不会关闭服务端接口。
+
+启用协议时，用户需先主动勾选，再点击按钮。页面加载和勾选本身都不会发起授权。登录和注册在当前窗口前往账号中心，注册额外携带 `screen_hint=signup`，仅提示首屏。已有会话与强制重新认证仍按账号中心的授权策略处理。旧版账号中心可能忽略提示，直接显示登录页。
+
+邮箱冲突时，用户用原账号登录后，在「安全与访问 → 账户绑定」里选择 OIDC 绑定 Moments。邮箱相同不会触发自动合并。
+
 ## 鉴权模型
 
 - Access Token 是有效期 15 分钟的 JWT，只保存在浏览器内存中，通过 `Authorization: Bearer <token>` 发送。

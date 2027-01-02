@@ -29,6 +29,24 @@ export {
 // OAuth Providers Utilities
 // ============================================================================
 
+/** Use the account name on entry pages while keeping the configured provider label elsewhere. */
+export function getOIDCAccountName(status: SystemStatus | null): string {
+  const label = status?.oidc_display_name?.trim() || 'OIDC'
+  return label === 'Moments Auth' ? 'Moments' : label
+}
+
+/** Accept only absolute web URLs without credentials or fragments before starting a flow. */
+export function parseAuthorizationUrl(value: string): URL | null {
+  try {
+    const url = new URL(value)
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+    if (url.username || url.password || url.hash) return null
+    return url
+  } catch {
+    return null
+  }
+}
+
 /**
  * Get available OAuth providers from system status
  */

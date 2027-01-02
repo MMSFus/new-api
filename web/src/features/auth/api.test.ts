@@ -29,6 +29,49 @@ import { consumeOAuthLoginRedirect } from './lib/oauth-callback-mode'
 
 afterEach(() => vi.restoreAllMocks())
 
+test.each([undefined, 'signup'] as const)(
+  'opens OIDC in this window with the requested initial screen: %s',
+  async (screen) => {
+    vi.spyOn(window, 'localStorage', 'get').mockReturnValue(
+      window.sessionStorage
+    )
+    const post = vi.spyOn(api, 'post').mockImplementation(async (url) => {
+      if (url === '/api/user/auth/logout') return { data: { success: true } }
+      if (url === '/api/oauth/state') {
+        return { data: { success: true, data: { flow_token: 'oidc-state' } } }
+      }
+      throw new Error('Unexpected request')
+    })
+    const open = vi.spyOn(window, 'open').mockReturnValue(null)
+    const { result } = renderHook(() =>
+      useOAuthLogin(
+        {
+          oidc_enabled: true,
+          oidc_client_id: 'app',
+          oidc_authorization_endpoint:
+            'https://accounts.example/authorize?embed=1',
+        },
+        '/console/keys'
+      )
+    )
+    await act(() => result.current.handleOIDCLogin(screen))
+    expect(post.mock.calls.map(([url]) => url)).toEqual([
+      '/api/user/auth/logout',
+      '/api/oauth/state',
+    ])
+    expect(open).toHaveBeenCalledExactlyOnceWith(expect.any(String), '_self')
+    const url = new URL(String(open.mock.calls[0][0]))
+    expect(url.origin).toBe('https://accounts.example')
+    expect(url.searchParams.has('embed')).toBe(false)
+    expect(url.searchParams.get('screen_hint')).toBe(screen ?? null)
+    expect(url.searchParams.get('state')).toBe('oidc-state')
+    expect(url.searchParams.get('redirect_uri')).toBe(
+      `${window.location.origin}/oauth/oidc`
+    )
+    expect(consumeOAuthLoginRedirect('oidc-state')).toBe('/console/keys')
+  }
+)
+
 test.each([true, false])(
   'starts Telegram OAuth only when configuration is ready: %s',
   async (configured) => {

@@ -1,5 +1,15 @@
 {
   "translation": {
+    "Welcome to {{name}}": "Bienvenue sur {{name}}",
+    "Account access": "Connexion et inscription",
+    "Sign in with {{name}}": "Se connecter avec {{name}}",
+    "Create a {{name}} account": "Créer un compte {{name}}",
+    "Existing {{name}} account": "Compte {{name}} existant",
+    "Other sign-in methods": "Autres modes de connexion",
+    "Back to sign-in options": "Retour aux modes de connexion",
+    "New users sign up with a {{name}} account.": "Les nouveaux utilisateurs s’inscrivent avec un compte {{name}}.",
+    "Sign in with your existing account, then link {{name}} under Security & Access → Account Bindings (OIDC).": "Connectez-vous avec votre compte existant, puis associez {{name}} dans Sécurité et accès → Associations de compte (OIDC).",
+    "Already have a {{name}} account?": "Vous avez déjà un compte {{name}} ?",
     "360": "360",
     "1000": "1000",
     "10000": "10000",

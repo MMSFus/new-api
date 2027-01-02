@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { render, waitFor } from '@testing-library/react'
 import { beforeEach, expect, it, vi } from 'vitest'
 
+import { rememberOAuthLoginRedirect } from '@/features/auth/lib/oauth-callback-mode'
 import type {
   CustomOAuthProviderInfo,
   SystemStatus,
@@ -220,4 +221,25 @@ it('does not hold an unknown framed provider once the configuration is known', a
   answerStatus({ oidc_enabled: true })
   await waitFor(() => expect(mocks.exchange).toHaveBeenCalledOnce())
   expect(mocks.parentPost).not.toHaveBeenCalled()
+})
+
+it('returns an OIDC email conflict to sign-in with a safe destination and no personal data', async () => {
+  rememberOAuthLoginRedirect('the-state', '/console/keys')
+  mocks.exchange.mockResolvedValueOnce({
+    data: {
+      success: false,
+      message_key: 'Email address is already in use',
+      message: 'Email address is already in use',
+    },
+  })
+  renderCallback()
+  await waitFor(() =>
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: '/sign-in',
+      search: { notice: 'email-in-use', redirect: '/console/keys' },
+      replace: true,
+    })
+  )
+  expect(mocks.handleLoginResult).not.toHaveBeenCalled()
+  expect(mocks.toastError).not.toHaveBeenCalled()
 })

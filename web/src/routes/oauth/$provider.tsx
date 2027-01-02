@@ -268,6 +268,25 @@ function OAuthCallback() {
           }
           return
         }
+        // An email match cannot establish account ownership. Let the user sign in
+        // with a previous method and start an authenticated binding separately.
+        if (
+          provider === 'oidc' &&
+          response.data &&
+          'message_key' in response.data &&
+          response.data.message_key === 'Email address is already in use'
+        ) {
+          const redirect = sanitizeAuthRedirect(
+            consumeOAuthLoginRedirect(state),
+            window.location.origin
+          )
+          void navigate({
+            to: '/sign-in',
+            search: { notice: 'email-in-use', redirect: redirect ?? undefined },
+            replace: true,
+          })
+          return
+        }
         const messageKey = getServerErrorMessageKey(response.data)
         handleServerError(
           response.data,

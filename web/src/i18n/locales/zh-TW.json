@@ -1,5 +1,15 @@
 {
   "translation": {
+    "Welcome to {{name}}": "歡迎使用{{name}}",
+    "Account access": "登入與註冊",
+    "Sign in with {{name}}": "使用 {{name}} 登入",
+    "Create a {{name}} account": "註冊 {{name}} 帳號",
+    "Existing {{name}} account": "使用原有的{{name}}帳號登入",
+    "Other sign-in methods": "其他登入方式",
+    "Back to sign-in options": "返回登入方式",
+    "New users sign up with a {{name}} account.": "新使用者統一使用 {{name}} 帳號。",
+    "Sign in with your existing account, then link {{name}} under Security & Access → Account Bindings (OIDC).": "請先登入原有帳號，再到「安全與存取 → 用戶連結」選擇 OIDC，連結 {{name}}。",
+    "Already have a {{name}} account?": "已有 {{name}} 帳號？",
     "360": "360",
     "1000": "1000",
     "10000": "10000",
