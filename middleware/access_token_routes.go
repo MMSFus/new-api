@@ -83,6 +83,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/user/aff":                            accessTokenScopeRule("wallet:read"),
 	"GET /api/user/topup/info":                     accessTokenScopeRule("wallet:read"),
 	"POST /api/user/waffo-pancake/refund":          accessTokenSessionRule,
+	"POST /api/user/waffo-pancake/refund/respond":  accessTokenSessionRule,
 	"POST /api/user/topup/refund/issue":            accessTokenSessionRule,
 	"POST /api/user/topup/refund/review":           accessTokenSessionRule,
 	"POST /api/user/topup/refund/sync":             accessTokenSessionRule,

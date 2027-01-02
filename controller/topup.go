@@ -132,6 +132,16 @@ func GetTopUpInfo(c *gin.Context) {
 		data["pancake_credit_symbol"] = operation_setting.GetGeneralSetting().CustomCurrencySymbol
 		data["pancake_rate_source"] = p.Source
 	}
+	if hasPancakeRefundSession(c) {
+		c.Header("Cache-Control", "private, no-store")
+		// A failed lookup must not prevent the wallet from loading. Owners can
+		// still find the same request in their order history.
+		if order, err := model.PendingPancakeConfirmation(c.GetInt("id")); err != nil {
+			common.SysError(err.Error())
+		} else if order != nil {
+			data["refund_confirmation"] = order
+		}
+	}
 	common.ApiSuccess(c, data)
 }
 

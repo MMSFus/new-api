@@ -527,7 +527,13 @@ const AUDIT_TEMPLATES: Record<string, string> = {
   'user.passkey_delete': 'Deleted a passkey',
   'user.topup_complete': 'Completed top-up order for the user',
   'user.topup_refund_issue':
-    'Initiated a refund of {{amount}} {{currency}} for order #{{order_id}} (user {{target_user_id}})',
+    'Forced a refund of {{amount}} {{currency}} for order #{{order_id}} (user {{target_user_id}})',
+  'user.topup_refund_request':
+    'Requested user approval for a refund of {{amount}} {{currency}} for order #{{order_id}} (user {{target_user_id}})',
+  'user.topup_refund_accept':
+    'Accepted a refund of {{amount}} {{currency}} for order #{{order_id}}',
+  'user.topup_refund_decline':
+    'Declined a refund of {{amount}} {{currency}} for order #{{order_id}}',
   'user.reset_passkey': 'Reset the user passkey',
   'user.oauth_unbind': 'Removed an OAuth binding for the user',
   // System settings

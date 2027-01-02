@@ -309,7 +309,7 @@ func topUpQueryCutoff() int64 {
 func userTopUpHistory(tx *gorm.DB, userID int) *gorm.DB {
 	cutoff := topUpQueryCutoff()
 	return tx.Model(&TopUp{}).Where("user_id = ?", userID).
-		Where("create_time >= ? OR refund_completed_at >= ? OR refund_state IN ?", cutoff, cutoff, []string{RefundReview, RefundProcessing})
+		Where("create_time >= ? OR refund_completed_at >= ? OR refund_state IN ?", cutoff, cutoff, pendingPancakeRefundStates)
 }
 
 func GetUserTopUps(userId int, pageInfo *common.PageInfo) (topups []*TopUp, total int64, err error) {

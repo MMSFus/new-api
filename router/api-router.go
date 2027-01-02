@@ -132,6 +132,7 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.POST("/waffo-pancake/amount", controller.RequestWaffoPancakeAmount)
 				selfRoute.POST("/waffo-pancake/pay", middleware.CriticalRateLimit(), controller.RequestWaffoPancakePay)
 				selfRoute.POST("/waffo-pancake/refund", middleware.CriticalRateLimit(), controller.RequestPancakeRefund)
+				selfRoute.POST("/waffo-pancake/refund/respond", middleware.CriticalRateLimit(), controller.RespondPancakeRefund)
 				selfRoute.POST("/aff_transfer", middleware.UserCriticalRateLimit("aff-transfer"), controller.TransferAffQuota)
 				selfRoute.PUT("/setting", controller.UpdateUserSetting)
 

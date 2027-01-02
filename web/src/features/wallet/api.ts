@@ -249,15 +249,16 @@ export async function updatePancakeRefund(
   reason: string
 ): Promise<ApiResponse<TopupRefund>> {
   const trade_no = record.trade_no
-  if (action === 'request' || action === 'issue') {
-    const path =
-      action === 'issue'
-        ? '/api/user/topup/refund/issue'
-        : '/api/user/waffo-pancake/refund'
+  if (action === 'self' || action === 'force' || action === 'request') {
+    const customer = action === 'self'
+    const path = customer
+      ? '/api/user/waffo-pancake/refund'
+      : '/api/user/topup/refund/issue'
     const response = await api.post(path, {
       trade_no,
       offer: record.refund_offer,
       reason,
+      ...(!customer && { mode: action }),
     })
     return response.data
   }
@@ -269,7 +270,11 @@ export async function updatePancakeRefund(
     })
     return response.data
   }
-  const response = await api.post('/api/user/topup/refund/review', {
+  const path =
+    record.refund?.state === 'awaiting_user'
+      ? '/api/user/waffo-pancake/refund/respond'
+      : '/api/user/topup/refund/review'
+  const response = await api.post(path, {
     trade_no,
     reference,
     decision: action,
