@@ -1,5 +1,15 @@
 {
   "translation": {
+    "Welcome to {{name}}": "Chào mừng bạn đến với {{name}}",
+    "Account access": "Đăng nhập và đăng ký",
+    "Sign in with {{name}}": "Đăng nhập bằng {{name}}",
+    "Create a {{name}} account": "Tạo tài khoản {{name}}",
+    "Existing {{name}} account": "Tài khoản {{name}} hiện có",
+    "Other sign-in methods": "Cách đăng nhập khác",
+    "Back to sign-in options": "Quay lại các cách đăng nhập",
+    "New users sign up with a {{name}} account.": "Người dùng mới đăng ký bằng tài khoản {{name}}.",
+    "Sign in with your existing account, then link {{name}} under Security & Access → Account Bindings (OIDC).": "Đăng nhập bằng tài khoản hiện có rồi liên kết {{name}} trong mục Bảo mật và truy cập → Liên kết tài khoản (OIDC).",
+    "Already have a {{name}} account?": "Bạn đã có tài khoản {{name}}?",
     "360": "360",
     "1000": "1000",
     "10000": "10000",

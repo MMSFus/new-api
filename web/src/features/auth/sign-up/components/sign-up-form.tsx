@@ -50,29 +50,31 @@ import { OAuthProviders } from '@/features/auth/components/oauth-providers'
 import { registerFormSchema } from '@/features/auth/constants'
 import { useAuthRedirect } from '@/features/auth/hooks/use-auth-redirect'
 import { useEmailVerification } from '@/features/auth/hooks/use-email-verification'
+import { useLegalConsent } from '@/features/auth/hooks/use-legal-consent'
 import { useTurnstile } from '@/features/auth/hooks/use-turnstile'
+import {
+  getOIDCAccountName,
+  hasOAuthProviders,
+} from '@/features/auth/lib/oauth'
+import { isRegistrationOpen } from '@/features/auth/lib/registration'
 import {
   getAffiliateCode,
   saveAffiliateCode,
 } from '@/features/auth/lib/storage'
+import type { AuthFormProps } from '@/features/auth/types'
 import { useStatus } from '@/hooks/use-status'
 import { handleServerError } from '@/lib/handle-server-error'
 import { AuthOperationError } from '@/lib/secure-verification'
 import { createServerError } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
-export function SignUpForm({
-  className,
-  ...props
-}: React.HTMLAttributes<HTMLFormElement>) {
+export function SignUpForm({ className, redirectTo, ...props }: AuthFormProps) {
   const { t } = useTranslation()
   const [isLoading, setIsLoading] = useState(false)
   const [verificationCode, setVerificationCode] = useState('')
-  const [agreedToLegal, setAgreedToLegal] = useState(false)
   const [wechatCode, setWeChatCode] = useState('')
   const [isWeChatDialogOpen, setIsWeChatDialogOpen] = useState(false)
   const [isWeChatSubmitting, setIsWeChatSubmitting] = useState(false)
-  const legalConsentErrorMessage = t('Please agree to the legal terms first')
 
   const { status, loading: statusLoading } = useStatus()
   const {
@@ -105,32 +107,20 @@ export function SignUpForm({
     name: 'confirmPassword',
   })
 
-  const emailValue = form.watch('email')
-  const registrationEnabled =
-    status?.register_enabled ?? status?.data?.register_enabled ?? true
+  const emailValue = useWatch({ control: form.control, name: 'email' })
+  const registrationEnabled = isRegistrationOpen(status)
+  const hasOIDCRegistration = Boolean(status?.oidc_enabled)
   const passwordRegisterEnabled =
-    status?.password_register_enabled ??
-    status?.data?.password_register_enabled ??
-    true
+    !hasOIDCRegistration &&
+    (status?.password_register_enabled ??
+      status?.data?.password_register_enabled ??
+      true)
   const emailVerificationRequired =
     status?.email_verification ?? status?.data?.email_verification ?? false
-  const hasUserAgreement = Boolean(status?.user_agreement_enabled)
-  const hasPrivacyPolicy = Boolean(status?.privacy_policy_enabled)
-  const requiresLegalConsent = hasUserAgreement || hasPrivacyPolicy
-  const hasOIDCRegistration = Boolean(
-    status?.oidc_enabled ?? status?.data?.oidc_enabled
-  )
+  const { pending, requireConsent, consentProps } = useLegalConsent(status)
   const hasWeChatLogin = Boolean(status?.wechat_login)
-  const hasOtherOAuthRegistration = Boolean(
-    status?.github_oauth ||
-    status?.discord_oauth ||
-    status?.linuxdo_oauth ||
-    status?.telegram_oauth ||
-    hasWeChatLogin ||
-    (status?.custom_oauth_providers?.length ?? 0) > 0
-  )
   const hasExternalRegistration =
-    hasOIDCRegistration || hasOtherOAuthRegistration
+    hasOAuthProviders(status) || Boolean(status?.custom_oauth_providers?.length)
 
   const wechatQrCodeUrl = useMemo(() => {
     return (
@@ -145,14 +135,6 @@ export function SignUpForm({
       ''
     )
   }, [status])
-
-  useEffect(() => {
-    if (requiresLegalConsent) {
-      setAgreedToLegal(false)
-    } else {
-      setAgreedToLegal(true)
-    }
-  }, [requiresLegalConsent])
 
   useEffect(() => {
     const aff = new URLSearchParams(window.location.search).get('aff')?.trim()
@@ -170,10 +152,7 @@ export function SignUpForm({
     ) {
       return
     }
-    if (requiresLegalConsent && !agreedToLegal) {
-      toast.error(legalConsentErrorMessage)
-      return
-    }
+    if (!requireConsent()) return
 
     // Validate email verification if required
     if (emailVerificationRequired) {
@@ -216,14 +195,7 @@ export function SignUpForm({
     }
   }
 
-  const handleOpenWeChatDialog = () => {
-    if (requiresLegalConsent && !agreedToLegal) {
-      toast.error(legalConsentErrorMessage)
-      return
-    }
-
-    setIsWeChatDialogOpen(true)
-  }
+  const handleOpenWeChatDialog = () => setIsWeChatDialogOpen(true)
 
   const handleWeChatDialogChange = (open: boolean) => {
     setIsWeChatDialogOpen(open)
@@ -244,7 +216,7 @@ export function SignUpForm({
       const res = await wechatLoginByCode(wechatCode)
       if (res?.success) {
         handleWeChatDialogChange(false)
-        if (await handleLoginResult(res.data)) {
+        if (await handleLoginResult(res.data, redirectTo)) {
           toast.success(t('Signed in via WeChat'))
         }
       } else {
@@ -312,7 +284,7 @@ export function SignUpForm({
     <Form {...form}>
       <form
         onSubmit={form.handleSubmit(onSubmit)}
-        className={cn('grid gap-4', className)}
+        className={cn('grid grid-cols-1 gap-4', className)}
         {...props}
       >
         {passwordRegisterEnabled && (
@@ -436,37 +408,35 @@ export function SignUpForm({
                 <Turnstile key={turnstileWidgetKey} {...turnstileProps} />
               </div>
             )}
-
-            <Button
-              type='submit'
-              className='mt-2 w-full justify-center gap-2'
-              disabled={
-                isLoading ||
-                isSendingCode ||
-                (requiresLegalConsent && !agreedToLegal) ||
-                !turnstileReady
-              }
-            >
-              {isLoading ? <Loader2 className='h-4 w-4 animate-spin' /> : null}
-              {t('Create account')}
-            </Button>
           </>
         )}
-        <LegalConsent
-          status={status}
-          checked={agreedToLegal}
-          onCheckedChange={setAgreedToLegal}
-          className='mt-1'
-        />
-
+        {hasOIDCRegistration && (
+          <p className='text-muted-foreground text-center text-sm [overflow-wrap:anywhere]'>
+            {t('New users sign up with a {{name}} account.', {
+              name: getOIDCAccountName(status),
+            })}
+          </p>
+        )}
+        <LegalConsent {...consentProps} />
+        {passwordRegisterEnabled && (
+          <Button
+            type='submit'
+            className='mt-2 w-full justify-center gap-2'
+            disabled={isLoading || isSendingCode || pending || !turnstileReady}
+          >
+            {isLoading ? <Loader2 className='h-4 w-4 animate-spin' /> : null}
+            {t('Create account')}
+          </Button>
+        )}
         {hasExternalRegistration && (
           <OAuthProviders
             status={status}
-            disabled={isLoading || (requiresLegalConsent && !agreedToLegal)}
-            consentPending={requiresLegalConsent && !agreedToLegal}
+            registration
+            redirectTo={redirectTo}
+            disabled={isLoading}
+            requireConsent={requireConsent}
             onWeChatLogin={hasWeChatLogin ? handleOpenWeChatDialog : undefined}
             isWeChatLoading={isWeChatSubmitting}
-            className='pt-2'
           />
         )}
       </form>
@@ -496,11 +466,7 @@ export function SignUpForm({
               <Button
                 type='button'
                 onClick={handleWeChatLogin}
-                disabled={
-                  isWeChatSubmitting ||
-                  !wechatCode.trim() ||
-                  (requiresLegalConsent && !agreedToLegal)
-                }
+                disabled={isWeChatSubmitting || !wechatCode.trim() || pending}
                 className='gap-2'
               >
                 {isWeChatSubmitting ? (

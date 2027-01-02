@@ -20,23 +20,18 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, it, vi } from 'vitest'
 
-import type * as OAuthCompletionModule from '@/features/auth/hooks/use-embedded-oauth-completion'
 import { AuthOperationError } from '@/lib/secure-verification'
 
-import { OAuthProviders } from '../oauth-providers'
+import { useEmbeddedOAuthCompletion } from '../../hooks/use-embedded-oauth-completion'
+import { EmbeddedAuthorization } from '../embedded-authorization'
 
 const mocks = vi.hoisted(() => ({
-  status: null as Record<string, unknown> | null,
   logout: vi.fn(),
   createOAuthFlow: vi.fn(),
   exchangeOAuthCallback: vi.fn(),
   handleLoginResult: vi.fn(),
   toastError: vi.fn(),
   toastSuccess: vi.fn(),
-}))
-
-vi.mock('@/hooks/use-status', () => ({
-  useStatus: () => ({ status: mocks.status, loading: false, error: null }),
 }))
 
 vi.mock('@/features/auth/api', () => ({
@@ -53,41 +48,24 @@ vi.mock('sonner', () => ({
   toast: { error: mocks.toastError, success: mocks.toastSuccess },
 }))
 
-vi.mock('@/features/auth/hooks/use-email-verification', () => ({
-  useEmailVerification: () => ({
-    isSending: false,
-    secondsLeft: 0,
-    isActive: false,
-    sendCode: vi.fn(),
-  }),
-}))
-
-vi.mock('@/features/auth/hooks/use-turnstile', () => ({
-  useTurnstile: () => ({
-    isTurnstileEnabled: false,
-    turnstileReady: true,
-    turnstileProps: {},
-    turnstileWidgetKey: 0,
-    consumeTurnstileToken: () => '',
-  }),
-}))
-
-vi.mock('@/features/auth/hooks/use-oauth-login', async (importOriginal) => ({
-  ...(await importOriginal<typeof OAuthCompletionModule>()),
-  useOAuthLogin: () => ({
-    isLoading: false,
-    githubButtonText: 'Continue with GitHub',
-    githubButtonDisabled: false,
-    handleGitHubLogin: vi.fn(),
-    handleDiscordLogin: vi.fn(),
-    handleOIDCLogin: vi.fn(),
-    handleLinuxDOLogin: vi.fn(),
-    handleTelegramLogin: vi.fn(),
-    handleCustomOAuthLogin: vi.fn(),
-  }),
-}))
-
-const authorizationEndpoint = 'https://auth.example/authorize'
+// Exercise compatibility with existing frame callbacks independently of the entry pages.
+function EmbeddedLogin() {
+  const onComplete = useEmbeddedOAuthCompletion()
+  return (
+    <EmbeddedAuthorization
+      provider={{
+        slug: 'oidc',
+        label: 'Moments Auth',
+        authorizationEndpoint: 'https://auth.example/authorize',
+        clientId: 'client-id',
+      }}
+      consentGranted
+      disabled={false}
+      onComplete={onComplete}
+      onContinueInWindow={vi.fn()}
+    />
+  )
+}
 
 /** A promise settled from outside, typed like `Promise.withResolvers`. */
 function withResolvers<T>() {
@@ -130,12 +108,6 @@ function postFrameMessage(iframe: HTMLIFrameElement, state: string) {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  mocks.status = {
-    oidc_enabled: true,
-    oidc_display_name: 'Moments Auth',
-    oidc_client_id: 'client-id',
-    oidc_authorization_endpoint: authorizationEndpoint,
-  }
   mocks.logout.mockResolvedValue({ success: true })
   mocks.createOAuthFlow.mockResolvedValue('flow-state')
   mocks.exchangeOAuthCallback.mockResolvedValue({ success: true, message: '' })
@@ -149,7 +121,7 @@ it('shows a failure instead of a dead frame when finishing the sign-in is reject
   }
   window.addEventListener('unhandledrejection', onUnhandled)
   mocks.handleLoginResult.mockRejectedValueOnce(new Error('navigation failed'))
-  render(<OAuthProviders status={mocks.status} />)
+  render(<EmbeddedLogin />)
   const first = await waitForFrame()
   mocks.createOAuthFlow.mockResolvedValueOnce('retry-state')
 
@@ -184,10 +156,10 @@ it('shows a failure instead of a dead frame when finishing the sign-in is reject
 })
 
 it('invalidates the old frame callback when the authorization restarts', async () => {
-  const { rerender } = render(<OAuthProviders status={mocks.status} />)
+  const { rerender } = render(<EmbeddedLogin />)
   const first = await waitForFrame()
   mocks.createOAuthFlow.mockResolvedValueOnce('replacement-state')
-  rerender(<OAuthProviders key='replacement' status={mocks.status} />)
+  rerender(<EmbeddedLogin key='replacement' />)
   const second = await waitForFrame()
   expect(second).not.toBe(first)
 
@@ -203,7 +175,7 @@ it('invalidates the old frame callback when the authorization restarts', async (
 })
 
 it('keeps the frame usable when a provider error is reported', async () => {
-  render(<OAuthProviders status={mocks.status} />)
+  render(<EmbeddedLogin />)
   const iframe = await waitForFrame()
 
   const event = new MessageEvent('message', {
@@ -230,7 +202,7 @@ it('keeps the frame usable when a provider error is reported', async () => {
 
 it('exchanges the callback once when the same message is delivered twice', async () => {
   mocks.handleLoginResult.mockResolvedValue(true)
-  render(<OAuthProviders status={mocks.status} />)
+  render(<EmbeddedLogin />)
   const iframe = await waitForFrame()
 
   postFrameMessage(iframe, 'flow-state')
@@ -243,7 +215,7 @@ it('exchanges the callback once when the same message is delivered twice', async
 })
 
 it('does not finish a sign-in that is still being reported', async () => {
-  render(<OAuthProviders status={mocks.status} />)
+  render(<EmbeddedLogin />)
   const iframe = await waitForFrame()
   const exchange = withResolvers<{ success: boolean; message: string }>()
   mocks.exchangeOAuthCallback.mockReturnValueOnce(exchange.promise)
@@ -265,7 +237,7 @@ it('reports a rejected exchange through the completion hook without throwing at 
   mocks.exchangeOAuthCallback.mockRejectedValueOnce(
     new AuthOperationError('Provider unreachable')
   )
-  render(<OAuthProviders status={mocks.status} />)
+  render(<EmbeddedLogin />)
   const iframe = await waitForFrame()
 
   postFrameMessage(iframe, 'flow-state')

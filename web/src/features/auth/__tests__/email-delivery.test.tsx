@@ -20,6 +20,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   createMemoryHistory,
   createRootRoute,
+  createRoute,
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
@@ -38,9 +39,17 @@ import type { SystemStatus } from '../types'
 async function renderAuthPage(page: typeof SignUp, status: SystemStatus) {
   const client = new QueryClient()
   client.setQueryData(STATUS_QUERY_KEY, status)
+  const root = createRootRoute()
+  const auth = createRoute({ getParentRoute: () => root, id: '(auth)' })
+  const path = page === SignUp ? 'sign-up' : 'forgot-password'
+  const entry = createRoute({
+    getParentRoute: () => auth,
+    path,
+    component: page,
+  })
   const router = createRouter({
-    routeTree: createRootRoute({ component: page }),
-    history: createMemoryHistory({ initialEntries: ['/'] }),
+    routeTree: root.addChildren([auth.addChildren([entry])]),
+    history: createMemoryHistory({ initialEntries: [`/${path}`] }),
   })
   render(
     <QueryClientProvider client={client}>

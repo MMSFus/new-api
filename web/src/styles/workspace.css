@@ -290,6 +290,20 @@ body {
   inset: 8% -10% 37%;
   opacity: 0.86;
 }
+.access-entry .access-art::after {
+  inset: 12% -4%;
+  opacity: 0.32;
+}
+@media (width < 40rem) {
+  .access-entry .access-art {
+    mask-image: linear-gradient(to bottom, black, transparent 14rem);
+  }
+  .access-entry .access-art::after {
+    inset: -2rem -30% auto 30%;
+    height: 10rem;
+    opacity: 0.18;
+  }
+}
 .access-layout form [data-slot='input'] {
   min-height: 2.75rem;
 }

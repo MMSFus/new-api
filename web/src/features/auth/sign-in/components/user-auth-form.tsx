@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Link } from '@tanstack/react-router'
-import { Loader2, LogIn, KeyRound } from 'lucide-react'
+import { Loader2, LogIn, KeyRound, UserRound, ArrowLeft } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
@@ -39,11 +39,13 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Skeleton } from '@/components/ui/skeleton'
 import { login, wechatLoginByCode } from '@/features/auth/api'
 import { LegalConsent } from '@/features/auth/components/legal-consent'
 import { OAuthProviders } from '@/features/auth/components/oauth-providers'
 import { loginFormSchema } from '@/features/auth/constants'
 import { useAuthRedirect } from '@/features/auth/hooks/use-auth-redirect'
+import { useLegalConsent } from '@/features/auth/hooks/use-legal-consent'
 import { useTurnstile } from '@/features/auth/hooks/use-turnstile'
 import { beginPasskeyLogin, finishPasskeyLogin } from '@/features/auth/passkey'
 import {
@@ -68,7 +70,6 @@ export function UserAuthForm({
   const { t } = useTranslation()
   const [isLoading, setIsLoading] = useState(false)
   const [wechatCode, setWeChatCode] = useState('')
-  const [agreedToLegal, setAgreedToLegal] = useState(false)
   const [passkeySupported, setPasskeySupported] = useState(false)
   const [isPasskeyLoading, setIsPasskeyLoading] = useState(false)
   const [passkeyDomains, setPasskeyDomains] = useState<PasskeyDomains | null>(
@@ -79,10 +80,11 @@ export function UserAuthForm({
   useEffect(() => () => passkeyOperation.current?.abort(), [])
   const [isWeChatDialogOpen, setIsWeChatDialogOpen] = useState(false)
   const [isWeChatSubmitting, setIsWeChatSubmitting] = useState(false)
-  const legalConsentErrorMessage = t('Please agree to the legal terms first')
   const loginFailedMessage = t('Login failed')
 
-  const { status } = useStatus()
+  const { status, loading: statusLoading } = useStatus()
+  const [originalAccount, setOriginalAccount] = useState(false)
+  const oidcEnabled = Boolean(status?.oidc_enabled)
   const passkeyLoginEnabled = Boolean(
     status?.passkey_login ?? status?.data?.passkey_login
   )
@@ -102,30 +104,12 @@ export function UserAuthForm({
   } = useTurnstile()
   const { handleLoginResult } = useAuthRedirect()
   const hasWeChatLogin = Boolean(status?.wechat_login)
-  const hasUserAgreement = Boolean(status?.user_agreement_enabled)
-  const hasPrivacyPolicy = Boolean(status?.privacy_policy_enabled)
-  const requiresLegalConsent = hasUserAgreement || hasPrivacyPolicy
+  const { pending, requireConsent, consentProps } = useLegalConsent(status)
   const passkeyButtonDisabled =
-    isPasskeyLoading ||
-    !passkeySupported ||
-    (requiresLegalConsent && !agreedToLegal)
-  const hasOAuthLogin = Boolean(
-    status?.github_oauth ||
-    status?.discord_oauth ||
-    status?.oidc_enabled ||
-    status?.linuxdo_oauth ||
-    status?.telegram_oauth ||
-    (status?.custom_oauth_providers?.length ?? 0) > 0
-  )
-  const hasAlternativeLogin =
-    passkeyLoginEnabled || hasWeChatLogin || hasOAuthLogin
-  useEffect(() => {
-    if (requiresLegalConsent) {
-      setAgreedToLegal(false)
-    } else {
-      setAgreedToLegal(true)
-    }
-  }, [requiresLegalConsent])
+    isLoading || isPasskeyLoading || !passkeySupported
+  const showPassword = passwordLoginEnabled && (!oidcEnabled || originalAccount)
+  const showOriginalAccount =
+    passwordLoginEnabled && oidcEnabled && !originalAccount
 
   useEffect(() => {
     detectPasskeySupport()
@@ -139,6 +123,14 @@ export function UserAuthForm({
       username: '',
       password: '',
     },
+  })
+
+  const { setFocus } = form
+  useEffect(() => {
+    if (originalAccount && showPassword) setFocus('username')
+  }, [originalAccount, showPassword, setFocus])
+  const originalAccountLabel = t('Existing {{name}} account', {
+    name: status?.system_name || 'New API',
   })
 
   const wechatQrCodeUrl = useMemo(() => {
@@ -156,10 +148,7 @@ export function UserAuthForm({
   }, [status])
 
   async function onSubmit(data: z.infer<typeof loginFormSchema>) {
-    if (requiresLegalConsent && !agreedToLegal) {
-      toast.error(legalConsentErrorMessage)
-      return
-    }
+    if (!showPassword || !requireConsent()) return
 
     const submittedTurnstileToken = consumeTurnstileToken()
     if (submittedTurnstileToken === null) return
@@ -188,14 +177,7 @@ export function UserAuthForm({
     }
   }
 
-  const handleOpenWeChatDialog = () => {
-    if (requiresLegalConsent && !agreedToLegal) {
-      toast.error(legalConsentErrorMessage)
-      return
-    }
-
-    setIsWeChatDialogOpen(true)
-  }
+  const handleOpenWeChatDialog = () => setIsWeChatDialogOpen(true)
 
   const handleWeChatDialogChange = (open: boolean) => {
     setIsWeChatDialogOpen(open)
@@ -232,10 +214,7 @@ export function UserAuthForm({
   }
 
   async function handlePasskeyLogin() {
-    if (requiresLegalConsent && !agreedToLegal) {
-      toast.error(legalConsentErrorMessage)
-      return
-    }
+    if (!requireConsent()) return
 
     if (!passkeySupported) {
       toast.error(t('Passkey is not supported on this device'))
@@ -290,24 +269,55 @@ export function UserAuthForm({
     }
   }
 
-  const alternativeLoginMethods = (
-    <>
-      {passkeyLoginEnabled && (
-        <div className='mt-2 space-y-1'>
+  if (statusLoading && !status) {
+    return (
+      <Skeleton
+        role='status'
+        aria-label={t('Loading...')}
+        className='h-36 w-full'
+      />
+    )
+  }
+
+  const localMethods = (passkeyLoginEnabled || showOriginalAccount) && (
+    <div className='grid gap-3'>
+      {oidcEnabled && !showPassword && (
+        <div className='text-muted-foreground before:bg-border after:bg-border flex items-center gap-3 text-xs before:h-px before:flex-1 after:h-px after:flex-1'>
+          {t('Other sign-in methods')}
+        </div>
+      )}
+      <div className='flex flex-wrap gap-2'>
+        {showOriginalAccount && (
+          <Button
+            type='button'
+            variant='outline'
+            disabled={isPasskeyLoading}
+            onClick={() => setOriginalAccount(true)}
+            className='h-auto min-h-11 min-w-0 flex-1 basis-32 gap-1.5 px-2 py-2 text-[0.8125rem] [overflow-wrap:anywhere] whitespace-normal'
+          >
+            <UserRound />
+            {originalAccountLabel}
+          </Button>
+        )}
+        {passkeyLoginEnabled && (
           <Button
             type='button'
             variant='outline'
             disabled={passkeyButtonDisabled}
             onClick={handlePasskeyLogin}
-            className='h-11 w-full justify-center gap-2 rounded-lg'
+            className='h-auto min-h-11 min-w-0 flex-1 basis-32 gap-1.5 px-2 py-2 text-[0.8125rem] [overflow-wrap:anywhere] whitespace-normal'
           >
             {isPasskeyLoading ? (
-              <Loader2 className='h-4 w-4 animate-spin' />
+              <Loader2 className='animate-spin' />
             ) : (
-              <KeyRound className='h-4 w-4' />
+              <KeyRound />
             )}
             {t('Sign in with Passkey')}
           </Button>
+        )}
+      </div>
+      {passkeyLoginEnabled && (
+        <>
           <PasskeyDomainSelector
             domains={passkeyDomains}
             value={passkeyRPID}
@@ -319,23 +329,18 @@ export function UserAuthForm({
               {t('Passkey is not supported on this device.')}
             </p>
           )}
-        </div>
+        </>
       )}
-
-      {/* OAuth Providers */}
-      <OAuthProviders
-        status={status}
-        redirectTo={redirectTo}
-        disabled={isLoading || (requiresLegalConsent && !agreedToLegal)}
-        consentPending={requiresLegalConsent && !agreedToLegal}
-        onWeChatLogin={hasWeChatLogin ? handleOpenWeChatDialog : undefined}
-        isWeChatLoading={isWeChatSubmitting}
-      />
-    </>
+    </div>
   )
 
-  const passwordSignIn = passwordLoginEnabled && (
+  const passwordSignIn = showPassword && (
     <>
+      {oidcEnabled && (
+        <h3 className='font-medium [overflow-wrap:anywhere]'>
+          {originalAccountLabel}
+        </h3>
+      )}
       {/* Username Field */}
       <FormField
         control={form.control}
@@ -345,6 +350,7 @@ export function UserAuthForm({
             <FormLabel>{t('Username or Email')}</FormLabel>
             <FormControl>
               <Input
+                autoComplete='username'
                 placeholder={t('Enter your username or email')}
                 {...field}
               />
@@ -362,7 +368,11 @@ export function UserAuthForm({
           <FormItem className='relative'>
             <FormLabel>{t('Password')}</FormLabel>
             <FormControl>
-              <PasswordInput placeholder={t('Enter password')} {...field} />
+              <PasswordInput
+                autoComplete='current-password'
+                placeholder={t('Enter password')}
+                {...field}
+              />
             </FormControl>
             <FormMessage />
             <Link
@@ -375,22 +385,21 @@ export function UserAuthForm({
         )}
       />
 
-      {/* Submit Button */}
-      <Button
-        type='submit'
-        className='mt-2 w-full justify-center gap-2'
-        disabled={isLoading}
-      >
-        {isLoading ? <Loader2 className='animate-spin' /> : <LogIn />}
-        {t('Sign in')}
-      </Button>
-
-      {/* Turnstile */}
       {isTurnstileEnabled && (
         <div className='mt-2'>
           <Turnstile key={turnstileWidgetKey} {...turnstileProps} />
         </div>
       )}
+      <LegalConsent {...consentProps} />
+
+      <Button
+        type='submit'
+        className='mt-2 w-full justify-center gap-2'
+        disabled={isLoading || isPasskeyLoading}
+      >
+        {isLoading ? <Loader2 className='animate-spin' /> : <LogIn />}
+        {t('Sign in')}
+      </Button>
     </>
   )
 
@@ -398,17 +407,40 @@ export function UserAuthForm({
     <Form {...form}>
       <form
         onSubmit={form.handleSubmit(onSubmit)}
-        className={cn('grid gap-4', className)}
+        className={cn('grid grid-cols-1 gap-4', className)}
         {...props}
       >
-        {hasAlternativeLogin && alternativeLoginMethods}
+        {oidcEnabled && showPassword ? (
+          <Button
+            type='button'
+            variant='ghost'
+            disabled={isLoading || isPasskeyLoading}
+            className='text-muted-foreground h-10 justify-self-start'
+            onClick={() => {
+              form.reset()
+              setOriginalAccount(false)
+            }}
+          >
+            <ArrowLeft />
+            {t('Back to sign-in options')}
+          </Button>
+        ) : (
+          <>
+            {!showPassword && <LegalConsent {...consentProps} />}
+            <OAuthProviders
+              status={status}
+              redirectTo={redirectTo}
+              disabled={isLoading || isPasskeyLoading}
+              requireConsent={requireConsent}
+              onWeChatLogin={
+                hasWeChatLogin ? handleOpenWeChatDialog : undefined
+              }
+              isWeChatLoading={isWeChatSubmitting}
+            />
+          </>
+        )}
         {passwordSignIn}
-        <LegalConsent
-          status={status}
-          checked={agreedToLegal}
-          onCheckedChange={setAgreedToLegal}
-          className='mt-1'
-        />
+        {localMethods}
       </form>
 
       {hasWeChatLogin && (
@@ -436,11 +468,7 @@ export function UserAuthForm({
               <Button
                 type='button'
                 onClick={handleWeChatLogin}
-                disabled={
-                  isWeChatSubmitting ||
-                  !wechatCode.trim() ||
-                  (requiresLegalConsent && !agreedToLegal)
-                }
+                disabled={isWeChatSubmitting || !wechatCode.trim() || pending}
                 className='gap-2'
               >
                 {isWeChatSubmitting ? (

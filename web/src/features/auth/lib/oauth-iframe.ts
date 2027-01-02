@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { OAUTH_IFRAME_CALLBACK_MESSAGE } from '../constants'
 import type { SystemStatus } from '../types'
+import { parseAuthorizationUrl } from './oauth'
 
 /** The provider an embedded authorization iframe is driving. */
 export interface EmbeddedOAuthProvider {
@@ -148,17 +149,9 @@ export function resolveOAuthIframeUrl(
   authorizationUrl: string,
   authorizationEndpoint: string
 ): string | null {
-  let url: URL
-  let endpoint: URL
-  try {
-    url = new URL(authorizationUrl)
-    endpoint = new URL(authorizationEndpoint)
-  } catch {
-    return null
-  }
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
-  if (url.username || url.password || url.hash) return null
-  return url.origin === endpoint.origin ? url.toString() : null
+  const url = parseAuthorizationUrl(authorizationUrl)
+  const endpoint = parseAuthorizationUrl(authorizationEndpoint)
+  return url && url.origin === endpoint?.origin ? url.toString() : null
 }
 
 /**
