@@ -30,6 +30,7 @@ import { api } from '@/lib/api'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
+import { Wallet } from '..'
 import { BillingHistoryDialog } from '../components/dialogs/billing-history-dialog'
 import type { TopupRecord } from '../types'
 
@@ -157,6 +158,247 @@ it('requires a non-blank reason for the review window and sends the trimmed inpu
     offer,
     reason: '未使用',
   })
+})
+
+it('confirms the recipient and unused amount before issuing a direct refund', async () => {
+  const offer = {
+    ...quote,
+    mode: 'admin',
+    previous_reference: 'failed-1',
+  } as const
+  const { user, get, post, refresh } = history(
+    [
+      {
+        ...order,
+        refund_offer: offer,
+        refund: { state: 'failed', reference: 'failed-1' },
+      },
+    ],
+    { admin: true }
+  )
+  const name = 'Force refund'
+  expect(
+    await screen.findByRole('button', { name: 'Request refund' })
+  ).toBeEnabled()
+  await user.click(await screen.findByRole('button', { name }))
+  const dialog = within(await screen.findByRole('alertdialog'))
+  expect(dialog.getByText(/User ID · 42/)).toBeVisible()
+  expect(dialog.getByText(order.trade_no)).toBeVisible()
+  expect(dialog.getByText(/7\.50/)).toBeVisible()
+  expect(dialog.getByText(/without user approval/)).toBeVisible()
+  expect(dialog.getByText(/credit will be held/)).toBeVisible()
+  await waitFor(() =>
+    expect(dialog.getByRole('button', { name: 'Cancel' })).toHaveFocus()
+  )
+  const reason = dialog.getByRole('textbox', { name: 'Refund reason' })
+  const confirm = dialog.getByRole('button', { name })
+  await user.type(reason, '   ')
+  expect(confirm).toBeDisabled()
+  await user.type(reason, 'Duplicate purchase ')
+  expect(post).not.toHaveBeenCalled()
+  get.mockResolvedValueOnce({
+    data: {
+      success: true,
+      data: {
+        items: [{ ...order, refund: { ...pending, state: 'processing' } }],
+        total: 1,
+      },
+    },
+  })
+  await user.click(confirm)
+  expect(await screen.findByText('Refund processing')).toBeVisible()
+  expect(post).toHaveBeenCalledOnce()
+  expect(post).toHaveBeenCalledWith('/api/user/topup/refund/issue', {
+    trade_no: order.trade_no,
+    offer,
+    mode: 'force',
+    reason: 'Duplicate purchase',
+  })
+  expect(refresh).toHaveBeenCalledOnce()
+  expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+})
+
+it.each([
+  { admin: false, owner: 42 },
+  { admin: true, owner: 7 },
+])(
+  'never offers the admin action on the current wallet (admin=$admin)',
+  async ({ admin, owner }) => {
+    history(
+      [{ ...order, user_id: owner, refund_offer: { ...quote, mode: 'admin' } }],
+      { admin }
+    )
+    expect(await screen.findByText(order.trade_no)).toBeVisible()
+    expect(
+      screen.queryByRole('button', { name: /Force refund|Request refund/ })
+    ).not.toBeInTheDocument()
+  }
+)
+
+const requestedByStaff = {
+  ...pending,
+  state: 'awaiting_user',
+  admin_mode: 'request',
+  reason: 'Accidental duplicate payment',
+} as const
+
+it('shows the next pending request on the wallet after the owner accepts the oldest one', async () => {
+  const viewer = { id: 42, role: ROLE.USER, username: 'buyer', quota: 0 }
+  useAuthStore.getState().auth.setUser(viewer)
+  const requests = [
+    { ...order, refund: requestedByStaff },
+    {
+      ...order,
+      id: 2,
+      trade_no: 'pancake-2',
+      refund: { ...requestedByStaff, reference: 'req-2' },
+    },
+  ]
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    const responses: Record<string, unknown> = {
+      '/api/user/self': viewer,
+      '/api/user/topup/info': {
+        refund_confirmation: requests[0],
+        min_topup: 1,
+      },
+      '/api/status': {},
+      '/api/user/aff': 'affiliate',
+      '/api/subscription/self': { subscriptions: [], all_subscriptions: [] },
+    }
+    return { data: { success: true, data: responses[url] ?? [] } }
+  })
+  const post = vi.spyOn(api, 'post').mockImplementation(async (url) => {
+    if (url === '/api/user/waffo-pancake/refund/respond') requests.shift()
+    return { data: { success: true, data: { state: 'processing' } } }
+  })
+  const user = userEvent.setup()
+  render(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={new QueryClient()}>
+        <Wallet />
+      </QueryClientProvider>
+    </I18nextProvider>
+  )
+  expect(await screen.findByText(order.trade_no)).toBeVisible()
+  const name = 'Accept refund'
+  await user.click(screen.getByRole('button', { name }))
+  const dialog = within(await screen.findByRole('alertdialog'))
+  await user.click(dialog.getByRole('button', { name }))
+  expect(await screen.findByText('pancake-2')).toBeVisible()
+  expect(screen.queryByText(order.trade_no)).not.toBeInTheDocument()
+  expect(post).toHaveBeenCalledWith('/api/user/waffo-pancake/refund/respond', {
+    trade_no: order.trade_no,
+    reference: requestedByStaff.reference,
+    decision: 'approve',
+    reason: '',
+  })
+})
+
+it('asks the user for approval and keeps the staff review controls hidden while waiting', async () => {
+  const offer = { ...quote, mode: 'admin' } as const
+  const { user, get, post } = history([{ ...order, refund_offer: offer }], {
+    admin: true,
+  })
+  const name = 'Request refund'
+  const ask = await screen.findByRole('button', { name })
+  ask.focus()
+  await user.keyboard('{Enter}')
+  const dialog = within(await screen.findByRole('alertdialog'))
+  expect(dialog.getByText(/User ID · 42/)).toBeVisible()
+  expect(dialog.getByText(/only after the user agrees/)).toBeVisible()
+  const confirm = dialog.getByRole('button', { name })
+  expect(confirm).toBeDisabled()
+  await user.type(
+    dialog.getByRole('textbox', { name: 'Refund reason' }),
+    requestedByStaff.reason
+  )
+  post.mockResolvedValueOnce({
+    data: { success: true, data: requestedByStaff },
+  })
+  get.mockResolvedValueOnce({
+    data: {
+      success: true,
+      data: { items: [{ ...order, refund: requestedByStaff }], total: 1 },
+    },
+  })
+  await user.click(confirm)
+  expect(post).toHaveBeenCalledWith('/api/user/topup/refund/issue', {
+    trade_no: order.trade_no,
+    offer,
+    mode: 'request',
+    reason: requestedByStaff.reason,
+  })
+  expect(await screen.findByText('Awaiting user confirmation')).toBeVisible()
+  expect(
+    screen.queryByRole('button', {
+      name: /Force refund|Request refund|Approve refund|Accept refund|Reject refund|Check refund status/,
+    })
+  ).not.toBeInTheDocument()
+})
+
+it.each([
+  { name: 'Accept refund', decision: 'approve', reason: '' },
+  { name: 'Reject refund', decision: 'reject', reason: 'Keep my credit' },
+])(
+  'lets only the owner confirm $name with the displayed reference',
+  async ({ name, decision, reason }) => {
+    const { user, post, refresh } = history([
+      { ...order, refund: requestedByStaff },
+    ])
+    expect(await screen.findByText('Awaiting your confirmation')).toBeVisible()
+    expect(screen.getByText(/Accidental duplicate payment/)).toBeVisible()
+    expect(screen.getByText(/of credit is on hold/)).toBeVisible()
+    await user.click(screen.getByRole('button', { name }))
+    const dialog = within(await screen.findByRole('alertdialog'))
+    const confirm = dialog.getByRole('button', { name })
+    expect(dialog.getByText(order.trade_no)).toBeVisible()
+    expect(post).not.toHaveBeenCalled()
+    if (decision === 'reject') {
+      expect(confirm).toBeDisabled()
+      await user.type(
+        dialog.getByRole('textbox', { name: 'Rejection reason' }),
+        '  '
+      )
+      expect(confirm).toBeDisabled()
+      await user.type(dialog.getByRole('textbox'), reason)
+    } else {
+      expect(dialog.getByText(/7\.50/)).toBeVisible()
+      expect(dialog.queryByRole('textbox')).not.toBeInTheDocument()
+    }
+    await user.click(confirm)
+    expect(post).toHaveBeenCalledOnce()
+    expect(post).toHaveBeenCalledWith(
+      '/api/user/waffo-pancake/refund/respond',
+      {
+        trade_no: order.trade_no,
+        reference: requestedByStaff.reference,
+        decision,
+        reason,
+      }
+    )
+    expect(refresh).toHaveBeenCalledOnce()
+  }
+)
+
+it('shows both Chinese choices on a long order and clears the reason when switching after cancel', async () => {
+  await i18n.changeLanguage('zh')
+  const trade_no = `Pancake-${'a'.repeat(80)}`
+  const { user, post } = history(
+    [{ ...order, trade_no, refund_offer: { ...quote, mode: 'admin' } }],
+    { admin: true }
+  )
+  expect(await screen.findByText(trade_no)).toHaveClass('truncate')
+  expect(screen.getByText(/42/)).toBeVisible()
+  await user.click(screen.getByRole('button', { name: '强制退款' }))
+  const dialog = within(await screen.findByRole('alertdialog'))
+  expect(dialog.getByText(/无需用户同意/)).toBeVisible()
+  await user.type(dialog.getByRole('textbox'), '重复充值')
+  await user.keyboard('{Escape}')
+  await user.click(screen.getByRole('button', { name: '申请退款' }))
+  expect(
+    within(await screen.findByRole('alertdialog')).getByRole('textbox')
+  ).toHaveValue('')
+  expect(post).not.toHaveBeenCalled()
 })
 
 it('filters the admin queue and requires a rejection reason before releasing the hold', async () => {

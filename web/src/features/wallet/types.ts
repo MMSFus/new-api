@@ -156,8 +156,10 @@ export interface TopupInfo {
   waffo_pay_methods?: WaffoPayMethod[]
   /** Minimum topup amount for Waffo */
   waffo_min_topup?: number
-  /** Whether Waffo Pancake topup is enabled */
   support_email?: string
+  /** Oldest refund request waiting for the signed-in wallet owner. */
+  refund_confirmation?: TopupRecord
+  /** Whether Waffo Pancake topup is enabled */
   enable_waffo_pancake_topup?: boolean
   pancake_credit_symbol?: string
   pancake_rate_source?: string
@@ -282,13 +284,21 @@ export interface BalanceBuckets {
 export type TopupStatus = 'success' | 'pending' | 'expired'
 
 export interface RefundOffer {
-  mode: 'self' | 'review' | 'empty' | 'small' | 'expired' | 'support'
+  mode: 'self' | 'review' | 'admin' | 'empty' | 'small' | 'expired' | 'support'
   amount?: string
   quota?: number
+  previous_reference?: string
 }
 
 export interface TopupRefund {
-  state?: 'review' | 'processing' | 'succeeded' | 'failed' | 'rejected'
+  state?:
+    | 'review'
+    | 'awaiting_user'
+    | 'processing'
+    | 'succeeded'
+    | 'failed'
+    | 'rejected'
+  admin_mode?: 'force' | 'request'
   reference?: string
   quota?: number
   amount?: string
@@ -297,7 +307,13 @@ export interface TopupRefund {
   requested_at?: number
 }
 
-export type RefundAction = 'request' | 'approve' | 'reject' | 'sync'
+export type RefundAction =
+  | 'self'
+  | 'force'
+  | 'request'
+  | 'approve'
+  | 'reject'
+  | 'sync'
 
 /**
  * Topup billing record

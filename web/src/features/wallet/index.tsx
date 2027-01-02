@@ -20,6 +20,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
+import { Card, CardContent } from '@/components/ui/card'
 import { useStatus } from '@/hooks/use-status'
 import { useSystemConfig } from '@/hooks/use-system-config'
 import { getSelf } from '@/lib/api'
@@ -29,6 +30,7 @@ import { AffiliateRewardsCard } from './components/affiliate-rewards-card'
 import { BalanceBucketsCard } from './components/balance-buckets-card'
 import { BillingHistoryDialog } from './components/dialogs/billing-history-dialog'
 import { CreemConfirmDialog } from './components/dialogs/creem-confirm-dialog'
+import { PancakeRefundPanel } from './components/dialogs/pancake-refund-panel'
 import { PaymentConfirmDialog } from './components/dialogs/payment-confirm-dialog'
 import { TransferDialog } from './components/dialogs/transfer-dialog'
 import { RechargeFormCard } from './components/recharge-form-card'
@@ -87,7 +89,13 @@ export function Wallet(props: WalletProps) {
 
   const { status } = useStatus()
   const { currency } = useSystemConfig()
-  const { topupInfo, presetAmounts, loading: topupLoading } = useTopupInfo()
+  const {
+    topupInfo,
+    presetAmounts,
+    loading: topupLoading,
+    refetch: refreshTopupInfo,
+  } = useTopupInfo()
+  const confirmation = topupInfo?.refund_confirmation
 
   // Calculate effective exchange rate - when display type is USD, use rate of 1
   const effectiveUsdExchangeRate = useMemo(() => {
@@ -300,6 +308,10 @@ export function Wallet(props: WalletProps) {
     return topupInfo?.discount?.[topupAmount] || DEFAULT_DISCOUNT_RATE
   }, [topupInfo, topupAmount])
 
+  const refreshRefund = async () => {
+    await Promise.all([fetchUser(), refreshTopupInfo()])
+  }
+
   const handleSubscriptionAvailabilityChange = useCallback(
     (available: boolean) => {
       setShowSubscriptionPanel(available)
@@ -314,6 +326,24 @@ export function Wallet(props: WalletProps) {
         <SectionPageLayout.Content>
           <div className='mx-auto flex w-full max-w-7xl flex-col gap-4 sm:gap-5'>
             <WalletStatsCard user={user} loading={userLoading} />
+            {confirmation &&
+              confirmation.user_id === user?.id &&
+              confirmation.refund?.state === 'awaiting_user' && (
+                <Card size='sm'>
+                  <CardContent>
+                    <code className='text-xs wrap-anywhere'>
+                      {confirmation.trade_no}
+                    </code>
+                    <PancakeRefundPanel
+                      key={confirmation.refund.reference}
+                      record={confirmation}
+                      isOwner
+                      canReview={false}
+                      onChanged={refreshRefund}
+                    />
+                  </CardContent>
+                </Card>
+              )}
             <BalanceBucketsCard user={user} loading={userLoading} />
 
             <div
@@ -413,7 +443,7 @@ export function Wallet(props: WalletProps) {
         open={billingDialogOpen}
         userId={user?.id}
         supportEmail={topupInfo?.support_email}
-        onWalletChange={fetchUser}
+        onWalletChange={confirmation ? refreshRefund : fetchUser}
         onOpenChange={setBillingDialogOpen}
       />
 

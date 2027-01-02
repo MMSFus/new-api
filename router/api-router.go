@@ -132,6 +132,7 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.POST("/waffo-pancake/amount", controller.RequestWaffoPancakeAmount)
 				selfRoute.POST("/waffo-pancake/pay", middleware.CriticalRateLimit(), controller.RequestWaffoPancakePay)
 				selfRoute.POST("/waffo-pancake/refund", middleware.CriticalRateLimit(), controller.RequestPancakeRefund)
+				selfRoute.POST("/waffo-pancake/refund/respond", middleware.CriticalRateLimit(), controller.RespondPancakeRefund)
 				selfRoute.POST("/aff_transfer", middleware.UserCriticalRateLimit("aff-transfer"), controller.TransferAffQuota)
 				selfRoute.PUT("/setting", controller.UpdateUserSetting)
 
@@ -159,6 +160,7 @@ func SetApiRouter(router *gin.Engine) {
 				adminRoute.GET("/", controller.GetAllUsers)
 				adminRoute.GET("/topup", controller.GetAllTopUps)
 				adminRoute.POST("/topup/complete", controller.AdminCompleteTopUp)
+				adminRoute.POST("/topup/refund/issue", middleware.CriticalRateLimit(), controller.IssuePancakeRefund)
 				adminRoute.POST("/topup/refund/review", middleware.CriticalRateLimit(), controller.ReviewPancakeRefund)
 				adminRoute.POST("/topup/refund/sync", middleware.CriticalRateLimit(), controller.SyncPancakeRefund)
 				adminRoute.GET("/search", controller.SearchUsers)

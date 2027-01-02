@@ -38,6 +38,7 @@ import type { RefundAction, TopupRecord } from '../../types'
 
 type RefundPanelProps = {
   record: TopupRecord
+  isOwner: boolean
   canReview: boolean
   supportEmail?: string
   onChanged: () => Promise<void>
@@ -56,8 +57,19 @@ export function PancakeRefundPanel(props: RefundPanelProps) {
   const offer = record.refund_offer
   const state = refund?.state
   const review = offer?.mode === 'review'
-  const eligible = offer?.mode === 'self' || review
-  const inputRequired = action === 'reject' || (action === 'request' && review)
+  const canIssue = props.canReview && offer?.mode === 'admin'
+  const canRespond =
+    props.isOwner &&
+    state === 'awaiting_user' &&
+    refund?.admin_mode === 'request'
+  const deciding =
+    canRespond || (props.canReview && state === 'review' && !refund?.admin_mode)
+  const issuing = action === 'force' || action === 'request'
+  const eligible =
+    (!state || state === 'failed') &&
+    (canIssue || (props.isOwner && (offer?.mode === 'self' || review)))
+  const inputRequired =
+    issuing || action === 'reject' || (action === 'self' && review)
   const showSupport =
     offer?.mode === 'expired' ||
     offer?.mode === 'support' ||
@@ -66,14 +78,19 @@ export function PancakeRefundPanel(props: RefundPanelProps) {
 
   const statuses = {
     review: t('Awaiting refund review'),
+    awaiting_user: props.isOwner
+      ? t('Awaiting your confirmation')
+      : t('Awaiting user confirmation'),
     processing: t('Refund processing'),
     succeeded: t('Refunded'),
     failed: t('Refund failed. Credit released.'),
     rejected: t('Refund rejected. Credit released.'),
   }
   const labels = {
-    request: review ? t('Request refund') : t('Refund unused credit'),
-    approve: t('Approve refund'),
+    self: review ? t('Request refund') : t('Refund unused credit'),
+    request: t('Request refund'),
+    force: t('Force refund'),
+    approve: canRespond ? t('Accept refund') : t('Approve refund'),
     reject: t('Reject refund'),
     sync: t('Check refund status'),
   }
@@ -148,7 +165,7 @@ export function PancakeRefundPanel(props: RefundPanelProps) {
       )}
       {refund?.reason && (
         <p className='wrap-anywhere whitespace-pre-wrap'>
-          {t('Refund reason')}
+          {refund.admin_mode ? t('Administrator’s reason') : t('Refund reason')}
           {' · '}
           {refund.reason}
         </p>
@@ -160,33 +177,56 @@ export function PancakeRefundPanel(props: RefundPanelProps) {
           {refund.rejection}
         </p>
       )}
-      {(state === 'review' || state === 'processing') && (
+      {(state === 'review' ||
+        state === 'awaiting_user' ||
+        state === 'processing') && (
         <p className='text-muted-foreground text-xs'>
           {t('{{quota}} of credit is on hold.', { quota })}
+        </p>
+      )}
+      {canRespond && (
+        <p className='text-muted-foreground text-xs'>
+          {t(
+            'Accept to receive a refund to your original payment method. Reject to keep your credit.'
+          )}
         </p>
       )}
       {eligible && (
         <div className='flex flex-wrap items-center justify-between gap-2'>
           <div className='min-w-0 space-y-1'>
             <p className='font-medium'>{detail}</p>
-            <p className='text-muted-foreground text-xs'>
-              {review
-                ? t(
-                    'After 72 hours, you can request a review up to 14 days after payment.'
-                  )
-                : t(
-                    'Self-service refunds are available for 72 hours after payment.'
-                  )}
-            </p>
+            {!canIssue && (
+              <p className='text-muted-foreground text-xs'>
+                {review
+                  ? t(
+                      'After 72 hours, you can request a review up to 14 days after payment.'
+                    )
+                  : t(
+                      'Self-service refunds are available for 72 hours after payment.'
+                    )}
+              </p>
+            )}
           </div>
-          <Button
-            size='sm'
-            variant='outline'
-            onClick={() => setAction('request')}
-            disabled={busy}
-          >
-            {labels.request}
-          </Button>
+          <div className='flex flex-wrap justify-end gap-2'>
+            <Button
+              size='sm'
+              variant='outline'
+              onClick={() => setAction(canIssue ? 'request' : 'self')}
+              disabled={busy}
+            >
+              {canIssue ? labels.request : labels.self}
+            </Button>
+            {canIssue && (
+              <Button
+                size='sm'
+                variant='destructive'
+                onClick={() => setAction('force')}
+                disabled={busy}
+              >
+                {labels.force}
+              </Button>
+            )}
+          </div>
         </div>
       )}
       {offer?.mode === 'empty' && (
@@ -216,7 +256,7 @@ export function PancakeRefundPanel(props: RefundPanelProps) {
           <span>{t('Support tickets (in development)')}</span>
         </div>
       )}
-      {props.canReview && state === 'review' && (
+      {deciding && (
         <div className='flex flex-wrap justify-end gap-2'>
           <Button
             variant='outline'
@@ -254,6 +294,11 @@ export function PancakeRefundPanel(props: RefundPanelProps) {
           title={labels[action]}
           desc={
             <div className='space-y-2'>
+              {issuing && (
+                <p className='font-medium'>
+                  {t('User ID')} · {record.user_id}
+                </p>
+              )}
               <p className='font-mono text-xs wrap-anywhere'>
                 {record.trade_no}
               </p>
@@ -272,14 +317,35 @@ export function PancakeRefundPanel(props: RefundPanelProps) {
                   )}
                 </p>
               )}
+              {action === 'force' && (
+                <>
+                  <p>
+                    {t(
+                      'Funds will go back to the original payment method without user approval. The user will see your reason.'
+                    )}
+                  </p>
+                  <p>
+                    {t(
+                      'The unused credit will be held until the refund is resolved. If the refund fails, it will be released.'
+                    )}
+                  </p>
+                </>
+              )}
               {action === 'request' && (
+                <p>
+                  {t(
+                    'The user will see your reason. A refund is sent only after the user agrees.'
+                  )}
+                </p>
+              )}
+              {(action === 'request' || action === 'self') && (
                 <p>
                   {t(
                     'This credit will be held until the refund is resolved. Rejected or failed requests release the credit.'
                   )}
                 </p>
               )}
-              {(action === 'request' || action === 'approve') && (
+              {(action === 'self' || action === 'approve') && (
                 <p>
                   {t(
                     'Approved refunds go back to the original payment method.'
